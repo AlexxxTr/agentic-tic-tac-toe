@@ -92,30 +92,53 @@ func (s *Server) createGame(ctx context.Context, now time.Time) (string, error) 
 	return "", fmt.Errorf("create game: %w", store.ErrGameExists)
 }
 
+// activeGame returns the ongoing game bound to the request's session. A
+// finished or deleted game does not count. A live match slides the session.
+func (s *Server) activeGame(w http.ResponseWriter, r *http.Request, now time.Time) (string, bool, error) {
+	sess, ok, err := s.currentSession(r, now)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	_, live, err := s.ongoing(r.Context(), sess.GameID)
+	if err != nil || !live {
+		return "", false, err
+	}
+	if err := s.touch(w, r, sess.ID, now); err != nil {
+		return "", false, err
+	}
+	return sess.GameID, true, nil
+}
+
+// handleIndex shows the landing page, or sends a visitor with an ongoing game
+// back to it.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	now := s.opts.Now()
-	sess, ok, err := s.currentSession(r, now)
+	id, live, err := s.activeGame(w, r, now)
 	if err != nil {
-		s.internalError(w, "get session", err)
+		s.internalError(w, "active game", err)
 		return
 	}
-	if ok {
-		_, live, err := s.ongoing(r.Context(), sess.GameID)
-		if err != nil {
-			s.internalError(w, "get game", err)
-			return
-		}
-		if live {
-			if err := s.touch(w, r, sess.ID, now); err != nil {
-				s.internalError(w, "touch session", err)
-				return
-			}
-			redirect(w, r, "/g/"+sess.GameID)
-			return
-		}
+	if live {
+		redirect(w, r, "/g/"+id)
+		return
 	}
+	s.render(w, http.StatusOK, "landing", landingPage{Title: "Play tic-tac-toe"})
+}
 
-	id, err := s.createGame(r.Context(), now)
+// handleNew starts a game with the visitor as X, unless their session already
+// has an ongoing game, which they are sent to instead.
+func (s *Server) handleNew(w http.ResponseWriter, r *http.Request) {
+	now := s.opts.Now()
+	id, live, err := s.activeGame(w, r, now)
+	if err != nil {
+		s.internalError(w, "active game", err)
+		return
+	}
+	if live {
+		redirect(w, r, "/g/"+id)
+		return
+	}
+	id, err = s.createGame(r.Context(), now)
 	if err != nil {
 		s.internalError(w, "create game", err)
 		return
@@ -125,6 +148,11 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect(w, r, "/g/"+id)
+}
+
+// landingPage is the data for the landing page.
+type landingPage struct {
+	Title string
 }
 
 type gamePage struct {
@@ -221,6 +249,7 @@ func shareURL(r *http.Request, id string) string {
 
 type errorPage struct {
 	Title   string
+	Icon    string
 	Message string
 	// CurrentGame links back to the visitor's game for the other-game error.
 	CurrentGame string
@@ -235,14 +264,14 @@ var errorMessages = map[string]string{
 func (s *Server) handleError(w http.ResponseWriter, r *http.Request) {
 	msg, ok := errorMessages[r.PathValue("reason")]
 	if !ok {
-		s.render(w, http.StatusNotFound, "error", errorPage{Title: "Not found", Message: "Page not found."})
+		s.render(w, http.StatusNotFound, "error", errorPage{Title: "Not found", Icon: "unknown", Message: "Page not found."})
 		return
 	}
-	page := errorPage{Title: "Oops", Message: msg}
+	ep := errorPage{Title: "Oops", Icon: r.PathValue("reason"), Message: msg}
 	if r.PathValue("reason") == "other-game" {
 		if sess, ok, err := s.currentSession(r, s.opts.Now()); err == nil && ok {
-			page.CurrentGame = sess.GameID
+			ep.CurrentGame = sess.GameID
 		}
 	}
-	s.render(w, http.StatusOK, "error", page)
+	s.render(w, http.StatusOK, "error", ep)
 }

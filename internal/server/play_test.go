@@ -290,7 +290,7 @@ func TestBoardFragmentAndStatic(t *testing.T) {
 	page := e.wantRole(x, path, "X").body
 	id := strings.TrimPrefix(path, "/g/")
 	for _, want := range []string{
-		`<script src="/static/htmx-2.0.11.min.js" defer></script>`,
+		`<script src="` + asset("htmx-2.0.11.min.js") + `" defer></script>`,
 		`<div id="board">`,
 		`<form method="post" action="/g/` + id + `/move" hx-post="/g/` + id + `/move" hx-target="#board" hx-swap="outerHTML">`,
 		`aria-label="Place X in row 1, column 2"`,

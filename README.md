@@ -41,7 +41,10 @@ by `internal/store`; schema migrations are embedded and applied on startup.
 
 ## Routes
 
-- `GET /` — back to your ongoing game, or start a new one as X.
+- `GET /` — back to your ongoing game (303), otherwise the landing page with a
+  "New game" button.
+- `POST /new` — start a new game as X and redirect to it. If your session already
+  has an ongoing game, redirect to that game instead (never a second one).
 - `GET /g/{id}` — game page. First visitor is X, second O; a third is sent to
   `/error/full`. A browser already playing another ongoing game is sent to
   `/error/other-game`; unknown IDs go to `/error/not-found`.
@@ -59,9 +62,15 @@ by `internal/store`; schema migrations are embedded and applied on startup.
   finished and both seats are taken). When both players have asked, the same
   game ID restarts with the seats swapped (the previous O becomes X and moves
   first); both pages update live over the WebSocket.
-- `GET /static/…` — vendored assets (htmx 2.0.11 + htmx ws extension 2.0.4), cached long-term.
+- `GET /static/…` — vendored htmx 2.0.11 + ws extension 2.0.4, `app.css`, `app.js`;
+  cached for a year. Templates reference them via `{{asset}}`, which adds a
+  content hash (`?v=…`) so updates are picked up immediately.
 - `GET /error/{full|not-found|other-game}` — friendly error pages.
 - `GET /health` — health check.
+
+Theme: light/dark/system. The header button cycles System → Light → Dark and
+stores the choice in `localStorage` under `ttt-theme`; by default the OS
+preference applies.
 
 The session cookie `ttt_session` (HttpOnly, SameSite=Lax) holds a random
 session ID; it expires after 1 hour of inactivity and is refreshed on each visit.

@@ -1,5 +1,13 @@
 {{define "content"}}
+<div class="error-card">
+<div class="error-icon-wrap" aria-hidden="true">
+{{if eq .Icon "full"}}<svg class="error-icon" viewBox="0 0 72 72" width="72" height="72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="26" cy="24" r="9"/><path d="M8 58c0-11 8-18 18-18s18 7 18 18"/><circle cx="48" cy="28" r="8"/><path d="M48 42c9 0 16 6 16 16"/></svg>{{else if eq .Icon "not-found"}}<svg class="error-icon" viewBox="0 0 72 72" width="72" height="72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="31" cy="31" r="20"/><path d="m46 46 18 18"/><path d="M25 26c0-4 3-7 6-7s7 3 7 7c0 5-7 5-7 10"/><path d="M31 42v.5"/></svg>{{else if eq .Icon "other-game"}}<svg class="error-icon" viewBox="0 0 72 72" width="72" height="72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="10" y="10" width="52" height="52" rx="12"/><circle cx="26" cy="26" r="2.5" fill="currentColor"/><circle cx="46" cy="26" r="2.5" fill="currentColor"/><circle cx="36" cy="36" r="2.5" fill="currentColor"/><circle cx="26" cy="46" r="2.5" fill="currentColor"/><circle cx="46" cy="46" r="2.5" fill="currentColor"/></svg>{{else}}<svg class="error-icon" viewBox="0 0 72 72" width="72" height="72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="36" cy="36" r="26"/><path d="M27 29c0-5 4-9 9-9s9 4 9 9c0 6-9 6-9 13"/><path d="M36 51v.5"/></svg>{{end}}
+</div>
+<h1>{{.Title}}</h1>
 <p id="error-message">{{.Message}}</p>
-{{if .CurrentGame}}<p><a href="/g/{{.CurrentGame}}">Back to your current game</a></p>{{end}}
-<p><a href="/">Start a new game</a></p>
+<div class="actions">
+{{if .CurrentGame}}<a class="btn" href="/g/{{.CurrentGame}}">Back to your current game</a>{{end}}
+<a class="btn{{if .CurrentGame}} btn-secondary{{end}}" href="/">Start a new game</a>
+</div>
+</div>
 {{end}}
