@@ -23,6 +23,12 @@ type boardView struct {
 	WaitRematch    bool // we asked, the opponent has not
 	OppRematch     bool // the opponent asked, we have not
 	Status         string
+	Finished       bool   // the game is over (won, lost or drawn)
+	State          string // waiting | your-turn | their-turn | won | lost | draw
+	YourMark       string // same as Role
+	OppMark        string
+	YouSub, OppSub string // short live subtitles of the player cards
+	ShareURL       string // invite link, shown while the opponent has not joined
 	Error          string
 	OOB            bool // render as an out-of-band swap (websocket push)
 	Cells          [9]cellView
@@ -34,8 +40,19 @@ type cellView struct {
 	Win             bool
 }
 
-// newBoardView builds the board as seen by role ("X" or "O").
-func newBoardView(g store.Game, role string) (boardView, error) {
+// Board states, as rendered in data-state attributes.
+const (
+	stateWaiting   = "waiting" // no opponent yet and nothing to play
+	stateYourTurn  = "your-turn"
+	stateTheirTurn = "their-turn"
+	stateWon       = "won"
+	stateLost      = "lost"
+	stateDraw      = "draw"
+)
+
+// newBoardView builds the board as seen by role ("X" or "O"); shareURL is the
+// invite link of the game.
+func newBoardView(g store.Game, role, shareURL string) (boardView, error) {
 	board, err := game.ParseBoard(g.Board)
 	if err != nil {
 		return boardView{}, err
@@ -51,10 +68,14 @@ func newBoardView(g store.Game, role string) (boardView, error) {
 	v := boardView{
 		GameID:         g.ID,
 		Role:           role,
+		YourMark:       role,
+		OppMark:        markOf(role).Other().String(),
+		ShareURL:       shareURL,
 		OpponentJoined: opponent != "",
 		CanMove:        status == game.InProgress && g.Turn == role,
 	}
-	if finished := status != game.InProgress; finished && v.OpponentJoined {
+	v.Finished = status != game.InProgress
+	if v.Finished && v.OpponentJoined {
 		v.CanRematch, v.WaitRematch, v.OppRematch = !mine, mine, theirs && !mine
 	}
 	gm := game.Game{Board: board, Status: status}
@@ -69,19 +90,39 @@ func newBoardView(g store.Game, role string) (boardView, error) {
 	}
 	switch w := gm.Winner(); {
 	case status == game.Draw:
-		v.Status = "Draw"
+		v.Status, v.State = "Draw", stateDraw
 	case w != game.Empty && w == markOf(role):
-		v.Status = "You won!"
+		v.Status, v.State = "You won!", stateWon
 	case w != game.Empty:
-		v.Status = "You lost"
+		v.Status, v.State = "You lost", stateLost
 	case v.CanMove:
-		v.Status = "Your turn"
+		v.Status, v.State = "Your turn", stateYourTurn
 	case !v.OpponentJoined:
-		v.Status = "Waiting for opponent to join"
+		v.Status, v.State = "Waiting for opponent to join", stateWaiting
 	default:
-		v.Status = "Opponent's turn"
+		v.Status, v.State = "Opponent's turn", stateTheirTurn
 	}
+	v.YouSub, v.OppSub = v.subtitles()
 	return v, nil
+}
+
+// subtitles returns the short live texts of your and the opponent's card.
+func (v boardView) subtitles() (you, opp string) {
+	switch {
+	case v.State == stateWon:
+		return "Winner", "Lost"
+	case v.State == stateLost:
+		return "Lost", "Winner"
+	case v.State == stateDraw:
+		return "Draw", "Draw"
+	case !v.OpponentJoined && v.State == stateYourTurn:
+		return "Playing " + v.YourMark, "Not joined yet"
+	case !v.OpponentJoined:
+		return "Ready", "Not joined yet"
+	case v.State == stateYourTurn:
+		return "Playing " + v.YourMark, "Waiting for you"
+	}
+	return "Waiting", "Thinking…"
 }
 
 func markOf(role string) game.Mark {
@@ -199,7 +240,7 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/g/"+id)
 		return
 	}
-	s.writeBoard(w, g, sess.Role, msg)
+	s.writeBoard(w, r, g, sess.Role, msg)
 }
 
 func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
@@ -214,11 +255,11 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "get game", err)
 		return
 	}
-	s.writeBoard(w, g, sess.Role, "")
+	s.writeBoard(w, r, g, sess.Role, "")
 }
 
-func (s *Server) writeBoard(w http.ResponseWriter, g store.Game, role, msg string) {
-	v, err := newBoardView(g, role)
+func (s *Server) writeBoard(w http.ResponseWriter, r *http.Request, g store.Game, role, msg string) {
+	v, err := newBoardView(g, role, shareURL(r, g.ID))
 	if err != nil {
 		s.internalError(w, "board view", fmt.Errorf("game %s: %w", g.ID, err))
 		return
@@ -259,5 +300,5 @@ func (s *Server) handleRematch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Our seat may just have changed: resolve it from the game, not the session.
-	s.writeBoard(w, g, cmp.Or(roleOf(g, sess.ID), sess.Role), msg)
+	s.writeBoard(w, r, g, cmp.Or(roleOf(g, sess.ID), sess.Role), msg)
 }

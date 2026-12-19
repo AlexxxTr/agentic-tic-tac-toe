@@ -85,6 +85,7 @@ test('rematch swaps roles live, without reloading', async ({ browser }) => {
   await x.locator('#rematch').click();
   await expect(x.locator('#rematch-status')).toHaveText('Waiting for opponent to accept rematch');
   await expect(o.locator('#rematch-status')).toHaveText('Opponent wants a rematch');
+  await expect(o.locator('#rematch')).toHaveText('Accept rematch');
 
   // O accepts: roles swap, board resets, previous O now moves first as X.
   await o.locator('#rematch').click();

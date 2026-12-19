@@ -107,10 +107,22 @@ func canMove(html string) bool {
 	return false
 }
 
-func wantStatus(t *testing.T, html, status string) {
+var statusRe = regexp.MustCompile(`<p id="status" class="status" data-state="([a-z-]+)" aria-live="polite">([^<]*)</p>`)
+
+// wantStatus asserts the status banner text and returns its data-state.
+func wantStatus(t *testing.T, html, status string) string {
 	t.Helper()
-	if !strings.Contains(html, `<p id="status" class="status" aria-live="polite">`+status+`</p>`) {
+	m := statusRe.FindStringSubmatch(html)
+	if m == nil || m[2] != status {
 		t.Fatalf("status %q not found in:\n%s", status, html)
+	}
+	return m[1]
+}
+
+func wantState(t *testing.T, html, status, state string) {
+	t.Helper()
+	if got := wantStatus(t, html, status); got != state {
+		t.Fatalf("status %q has data-state %q, want %q", status, got, state)
 	}
 }
 

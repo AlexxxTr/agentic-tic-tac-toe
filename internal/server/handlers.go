@@ -156,11 +156,10 @@ type landingPage struct {
 }
 
 type gamePage struct {
-	Title    string
-	GameID   string
-	Role     string
-	ShareURL string
-	Board    boardView
+	Title  string
+	GameID string
+	Role   string
+	Board  boardView
 }
 
 func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
@@ -225,17 +224,16 @@ func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	board, err := newBoardView(g, role)
+	board, err := newBoardView(g, role, shareURL(r, id))
 	if err != nil {
 		s.internalError(w, "board view", err)
 		return
 	}
 	s.render(w, http.StatusOK, "game", gamePage{
-		Title:    "Game " + id,
-		GameID:   id,
-		Role:     role,
-		ShareURL: shareURL(r, id),
-		Board:    board,
+		Title:  "Game " + id,
+		GameID: id,
+		Role:   role,
+		Board:  board,
 	})
 }
 
