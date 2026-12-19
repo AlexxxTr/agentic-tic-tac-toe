@@ -14,6 +14,12 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
+// staticFS holds vendored assets (htmx 2.0.11 from unpkg.com/htmx.org@2.0.11/dist/htmx.min.js).
+// File names carry the version, so they can be cached forever.
+//
+//go:embed static
+var staticFS embed.FS
+
 // Options configures a Server. Zero values are valid.
 type Options struct {
 	// Now returns the current time; defaults to time.Now.
@@ -43,9 +49,8 @@ func New(logger *slog.Logger, st *store.Store, opts Options) *Server {
 		mux:    http.NewServeMux(),
 		pages:  make(map[string]*template.Template),
 	}
-	for _, name := range []string{"game", "error"} {
-		s.pages[name] = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/"+name+".html"))
-	}
+	s.pages["game"] = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/game.html", "templates/board.html"))
+	s.pages["error"] = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/error.html"))
 	s.routes()
 	return s
 }
@@ -54,6 +59,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /{$}", s.handleIndex)
 	s.mux.HandleFunc("GET /g/{id}", s.handleGame)
+	s.mux.HandleFunc("GET /g/{id}/board", s.handleBoard)
+	s.mux.HandleFunc("POST /g/{id}/move", s.handleMove)
+	s.mux.Handle("GET /static/", cacheForever(http.FileServerFS(staticFS)))
 	s.mux.HandleFunc("GET /error/{reason}", s.handleError)
 }
 
@@ -73,6 +81,22 @@ func (s *Server) render(w http.ResponseWriter, status int, page string, data any
 	if err := s.pages[page].ExecuteTemplate(w, "base", data); err != nil {
 		s.logger.Error("render", "page", page, "err", err)
 	}
+}
+
+// renderBoard writes the board fragment alone (HTMX swaps it into #board).
+func (s *Server) renderBoard(w http.ResponseWriter, v boardView) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := s.pages["game"].ExecuteTemplate(w, "board", v); err != nil {
+		s.logger.Error("render board", "err", err)
+	}
+}
+
+func cacheForever(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		h.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) internalError(w http.ResponseWriter, msg string, err error) {

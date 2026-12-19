@@ -1,6 +1,19 @@
+{{define "head"}}
+<script src="/static/htmx-2.0.11.min.js" defer></script>
+<style>
+#board { margin: 1.5rem 0; }
+.status { font-size: 1.25rem; font-weight: 600; margin: .5rem 0; }
+.error { color: #b3261e; margin: .5rem 0; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; width: min(100%, 20rem); }
+.cell { aspect-ratio: 1; font-size: clamp(2rem, 12vw, 3.5rem); font-weight: 700; border: 2px solid #ccc; border-radius: 8px; background: #fff; color: #222; cursor: pointer; padding: 0; }
+.cell:enabled:hover, .cell:enabled:focus-visible { background: #eef3ff; border-color: #2457c5; outline: none; }
+.cell:disabled { cursor: default; }
+.cell.win { background: #d8f5d0; border-color: #3a9a2a; }
+</style>
+{{end}}
 {{define "content"}}
 <p>Game <strong id="game-id">{{.GameID}}</strong></p>
 <p id="role">You are {{.Role}}</p>
 <p>Share this link with your opponent: <a id="share-link" href="/g/{{.GameID}}">{{.ShareURL}}</a></p>
-{{if .OpponentJoined}}<p id="opponent">Opponent joined</p>{{else}}<p id="opponent">Waiting for opponent…</p>{{end}}
+{{template "board" .Board}}
 {{end}}

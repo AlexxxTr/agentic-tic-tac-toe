@@ -1,0 +1,217 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/AlexxxTr/agentic-tic-tac-toe/internal/game"
+	"github.com/AlexxxTr/agentic-tic-tac-toe/internal/store"
+)
+
+// boardView is what the "board" template renders for one player.
+type boardView struct {
+	GameID         string
+	Role           string
+	OpponentJoined bool
+	CanMove        bool
+	Status         string
+	Error          string
+	Cells          [9]cellView
+}
+
+type cellView struct {
+	Index, Row, Col int
+	Mark            string
+	Win             bool
+}
+
+// newBoardView builds the board as seen by role ("X" or "O").
+func newBoardView(g store.Game, role string) (boardView, error) {
+	board, err := game.ParseBoard(g.Board)
+	if err != nil {
+		return boardView{}, err
+	}
+	status, err := game.ParseStatus(g.Status)
+	if err != nil {
+		return boardView{}, err
+	}
+	opponent := g.OSession
+	if role == "O" {
+		opponent = g.XSession
+	}
+	v := boardView{
+		GameID:         g.ID,
+		Role:           role,
+		OpponentJoined: opponent != "",
+		CanMove:        status == game.InProgress && g.Turn == role,
+	}
+	gm := game.Game{Board: board, Status: status}
+	var win [9]bool
+	if line, ok := gm.WinningLine(); ok {
+		for _, c := range line {
+			win[c] = true
+		}
+	}
+	for i, m := range board {
+		v.Cells[i] = cellView{Index: i, Row: i/3 + 1, Col: i%3 + 1, Mark: m.String(), Win: win[i]}
+	}
+	switch w := gm.Winner(); {
+	case status == game.Draw:
+		v.Status = "Draw"
+	case w != game.Empty && w == markOf(role):
+		v.Status = "You won!"
+	case w != game.Empty:
+		v.Status = "You lost"
+	case v.CanMove:
+		v.Status = "Your turn"
+	case !v.OpponentJoined:
+		v.Status = "Waiting for opponent to join"
+	default:
+		v.Status = "Opponent's turn"
+	}
+	return v, nil
+}
+
+func markOf(role string) game.Mark {
+	switch role {
+	case "X":
+		return game.X
+	case "O":
+		return game.O
+	}
+	return game.Empty
+}
+
+// applyMove validates role's move on cell against the stored game and
+// persists it, retrying once if a concurrent update won the race. It returns
+// the latest known game state, also on error (game rule errors are game.Err*).
+func (s *Server) applyMove(ctx context.Context, gameID, role string, cell int, now time.Time) (store.Game, error) {
+	for attempt := 0; ; attempt++ {
+		g, err := s.store.GetGame(ctx, gameID)
+		if err != nil {
+			return store.Game{}, err
+		}
+		board, err := game.ParseBoard(g.Board)
+		if err != nil {
+			return g, err
+		}
+		gm, err := game.Restore(board, markOf(g.Turn))
+		if err != nil {
+			return g, err
+		}
+		if err := gm.Play(markOf(role), cell); err != nil {
+			return g, err
+		}
+		err = s.store.UpdateGameState(ctx, gameID, gm.String(), gm.Turn.String(), gm.Status.String(), g.Version, now)
+		if errors.Is(err, store.ErrVersionConflict) && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return g, err
+		}
+		g.Board, g.Turn, g.Status = gm.String(), gm.Turn.String(), gm.Status.String()
+		g.Version++
+		g.UpdatedAt = now
+		return g, nil
+	}
+}
+
+var moveErrors = []struct {
+	err error
+	msg string
+}{
+	{game.ErrNotYourTurn, "Not your turn"},
+	{game.ErrCellOccupied, "That cell is already taken"},
+	{game.ErrCellOutOfRange, "Invalid cell"},
+	{game.ErrGameOver, "The game is over"},
+	{store.ErrVersionConflict, "The game changed, please try again"},
+}
+
+// moveErrorMessage returns a player-facing message, or "" for unexpected errors.
+func moveErrorMessage(err error) string {
+	for _, e := range moveErrors {
+		if errors.Is(err, e.err) {
+			return e.msg
+		}
+	}
+	return ""
+}
+
+func isHX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }
+
+// gameSession returns the caller's session if it belongs to game id, sliding
+// its expiry. Otherwise it writes a 403 (HTMX is told to go to /) and returns false.
+func (s *Server) gameSession(w http.ResponseWriter, r *http.Request, id string, now time.Time) (store.Session, bool) {
+	sess, ok, err := s.currentSession(r, now)
+	if err != nil {
+		s.internalError(w, "get session", err)
+		return store.Session{}, false
+	}
+	if !ok || sess.GameID != id {
+		if isHX(r) {
+			w.Header().Set("HX-Redirect", "/")
+		}
+		http.Error(w, "forbidden: not a player in this game", http.StatusForbidden)
+		return store.Session{}, false
+	}
+	if err := s.touch(w, r, sess.ID, now); err != nil {
+		s.internalError(w, "touch session", err)
+		return store.Session{}, false
+	}
+	return sess, true
+}
+
+func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
+	now := s.opts.Now()
+	id := r.PathValue("id")
+	sess, ok := s.gameSession(w, r, id, now)
+	if !ok {
+		return
+	}
+	cell, err := strconv.Atoi(r.FormValue("cell"))
+	if err != nil {
+		cell = -1 // reported as an invalid cell
+	}
+	g, err := s.applyMove(r.Context(), id, sess.Role, cell, now)
+	var msg string
+	if err != nil {
+		if msg = moveErrorMessage(err); msg == "" {
+			s.internalError(w, "apply move", err)
+			return
+		}
+	}
+	if !isHX(r) {
+		redirect(w, r, "/g/"+id)
+		return
+	}
+	s.writeBoard(w, g, sess.Role, msg)
+}
+
+func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
+	now := s.opts.Now()
+	id := r.PathValue("id")
+	sess, ok := s.gameSession(w, r, id, now)
+	if !ok {
+		return
+	}
+	g, err := s.store.GetGame(r.Context(), id)
+	if err != nil {
+		s.internalError(w, "get game", err)
+		return
+	}
+	s.writeBoard(w, g, sess.Role, "")
+}
+
+func (s *Server) writeBoard(w http.ResponseWriter, g store.Game, role, msg string) {
+	v, err := newBoardView(g, role)
+	if err != nil {
+		s.internalError(w, "board view", fmt.Errorf("game %s: %w", g.ID, err))
+		return
+	}
+	v.Error = msg
+	s.renderBoard(w, v)
+}
