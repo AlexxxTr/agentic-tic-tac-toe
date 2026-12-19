@@ -1,0 +1,14 @@
+{{define "board"}}<div id="board">
+{{if .OpponentJoined}}<p id="opponent">Opponent joined</p>{{else}}<p id="opponent">Waiting for opponent…</p>{{end}}
+<p id="status" class="status" aria-live="polite">{{.Status}}</p>
+{{with .Error}}<p id="move-error" class="error" role="alert">{{.}}</p>{{end}}
+<form method="post" action="/g/{{.GameID}}/move" hx-post="/g/{{.GameID}}/move" hx-target="#board" hx-swap="outerHTML">
+<div class="grid" role="group" aria-label="Board">
+{{- range .Cells}}
+{{if .Mark}}<button type="button" class="cell{{if .Win}} win{{end}}" data-cell="{{.Index}}" disabled aria-label="Row {{.Row}}, column {{.Col}}: {{.Mark}}{{if .Win}} (winning line){{end}}">{{.Mark}}</button>
+{{- else}}<button type="submit" class="cell" name="cell" value="{{.Index}}" data-cell="{{.Index}}"{{if not $.CanMove}} disabled{{end}} aria-label="Place {{$.Role}} in row {{.Row}}, column {{.Col}}"></button>
+{{- end}}
+{{- end}}
+</div>
+</form>
+</div>{{end}}

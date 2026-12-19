@@ -128,11 +128,11 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 type gamePage struct {
-	Title          string
-	GameID         string
-	Role           string
-	ShareURL       string
-	OpponentJoined bool
+	Title    string
+	GameID   string
+	Role     string
+	ShareURL string
+	Board    boardView
 }
 
 func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
@@ -195,16 +195,17 @@ func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	opponent := g.OSession
-	if role == "O" {
-		opponent = g.XSession
+	board, err := newBoardView(g, role)
+	if err != nil {
+		s.internalError(w, "board view", err)
+		return
 	}
 	s.render(w, http.StatusOK, "game", gamePage{
-		Title:          "Game " + id,
-		GameID:         id,
-		Role:           role,
-		ShareURL:       shareURL(r, id),
-		OpponentJoined: opponent != "",
+		Title:    "Game " + id,
+		GameID:   id,
+		Role:     role,
+		ShareURL: shareURL(r, id),
+		Board:    board,
 	})
 }
 
