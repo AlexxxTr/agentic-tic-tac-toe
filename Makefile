@@ -1,4 +1,4 @@
-.PHONY: run test lint fmt docker
+.PHONY: run test lint fmt docker e2e
 
 run:
 	go run ./cmd/server
@@ -15,3 +15,6 @@ fmt:
 
 docker:
 	docker build -t tic-tac-toe .
+
+e2e:
+	cd e2e && npm ci && npx playwright install chromium && npx playwright test

@@ -37,6 +37,7 @@ func (c *clock) Advance(d time.Duration) {
 type env struct {
 	t     *testing.T
 	ts    *httptest.Server
+	srv   *Server
 	store *store.Store
 	clock *clock
 }
@@ -52,7 +53,7 @@ func newEnv(t *testing.T) *env {
 	srv := New(slog.New(slog.NewTextHandler(io.Discard, nil)), st, Options{Now: clk.Now})
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	return &env{t: t, ts: ts, store: st, clock: clk}
+	return &env{t: t, ts: ts, srv: srv, store: st, clock: clk}
 }
 
 // client returns a browser-like client with its own cookie jar that does

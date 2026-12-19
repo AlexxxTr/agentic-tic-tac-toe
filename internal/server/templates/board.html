@@ -1,4 +1,4 @@
-{{define "board"}}<div id="board">
+{{define "board"}}<div id="board"{{if .OOB}} hx-swap-oob="true"{{end}}>
 {{if .OpponentJoined}}<p id="opponent">Opponent joined</p>{{else}}<p id="opponent">Waiting for opponent…</p>{{end}}
 <p id="status" class="status" aria-live="polite">{{.Status}}</p>
 {{with .Error}}<p id="move-error" class="error" role="alert">{{.}}</p>{{end}}

@@ -43,11 +43,14 @@ func run(logger *slog.Logger) error {
 	}
 	defer func() { _ = st.Close() }()
 
+	app := server.New(logger, st, server.Options{
+		CookieSecure: os.Getenv("COOKIE_SECURE") == "true",
+	})
+	defer app.Close()
+
 	srv := &http.Server{
-		Addr: addr,
-		Handler: server.New(logger, st, server.Options{
-			CookieSecure: os.Getenv("COOKIE_SECURE") == "true",
-		}),
+		Addr:              addr,
+		Handler:           app,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

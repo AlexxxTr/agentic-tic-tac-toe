@@ -12,9 +12,19 @@ make run     # start on :8080 (override with ADDR)
 make test    # go test -race ./...
 make lint    # go vet + gofmt check
 make docker  # build container image
+make e2e     # Playwright browser tests (needs Node 22; see below)
 ```
 
 Health check: `GET /health` returns `{"status":"ok"}`.
+
+## End-to-end tests
+
+Playwright tests live in `e2e/` and start the server themselves
+(`go run ./cmd/server` on port 18080 with a temporary database):
+
+```sh
+make e2e   # or: cd e2e && npm ci && npx playwright install chromium && npx playwright test
+```
 
 ## Storage
 
@@ -40,7 +50,12 @@ by `internal/store`; schema migrations are embedded and applied on startup.
   shown inline); plain form posts are redirected back to the game page.
   Callers without a session for this game get 403.
 - `GET /g/{id}/board` — the board fragment for a player of this game.
-- `GET /static/…` — vendored assets (htmx 2.0.11), cached long-term.
+- `GET /g/{id}/ws` — WebSocket for players of this game (others get 403). The
+  server pushes the board (as an htmx out-of-band swap, with the status worded
+  for each player) after every move and when the opponent joins, so both pages
+  update live without reloading. Moves still go through `POST /g/{id}/move`.
+  The state is sent again on every (re)connect.
+- `GET /static/…` — vendored assets (htmx 2.0.11 + htmx ws extension 2.0.4), cached long-term.
 - `GET /error/{full|not-found|other-game}` — friendly error pages.
 - `GET /health` — health check.
 
