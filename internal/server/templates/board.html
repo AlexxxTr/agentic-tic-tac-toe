@@ -6,15 +6,15 @@
 <form method="post" action="/g/{{.GameID}}/move" hx-post="/g/{{.GameID}}/move" hx-target="#board" hx-swap="outerHTML">
 <div class="grid" role="group" aria-label="Board">
 {{- range .Cells}}
-{{if .Mark}}<button type="button" class="cell{{if .Win}} win{{end}}" data-cell="{{.Index}}" disabled aria-label="Row {{.Row}}, column {{.Col}}: {{.Mark}}{{if .Win}} (winning line){{end}}">{{.Mark}}</button>
+{{if .Mark}}<button type="button" class="cell{{if .Win}} win{{end}}" data-cell="{{.Index}}" data-mark="{{.Mark}}" disabled aria-label="Row {{.Row}}, column {{.Col}}: {{.Mark}}{{if .Win}} (winning line){{end}}">{{.Mark}}</button>
 {{- else}}<button type="submit" class="cell" name="cell" value="{{.Index}}" data-cell="{{.Index}}"{{if not $.CanMove}} disabled{{end}} aria-label="Place {{$.Role}} in row {{.Row}}, column {{.Col}}"></button>
 {{- end}}
 {{- end}}
 </div>
 </form>
-{{if .CanRematch}}<form method="post" action="/g/{{.GameID}}/rematch" hx-post="/g/{{.GameID}}/rematch" hx-target="#board" hx-swap="outerHTML">
+{{if .CanRematch}}<form class="rematch" method="post" action="/g/{{.GameID}}/rematch" hx-post="/g/{{.GameID}}/rematch" hx-target="#board" hx-swap="outerHTML">
 {{if .OppRematch}}<p id="rematch-status">Opponent wants a rematch</p>{{end}}
-<button id="rematch" type="submit">Rematch</button>
+<button id="rematch" class="btn" type="submit">Rematch</button>
 </form>{{end}}
 {{if .WaitRematch}}<p id="rematch-status">Waiting for opponent to accept rematch</p>{{end}}
 </div>{{end}}

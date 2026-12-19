@@ -10,8 +10,9 @@ test('full game with live updates, then a third visitor is rejected', async ({ b
   const x = await xCtx.newPage();
   const o = await oCtx.newPage();
 
-  // X opens / and lands on a fresh game.
+  // X opens / and starts a fresh game from the landing page.
   await x.goto('/');
+  await x.locator('#new-game').click();
   await expect(x).toHaveURL(/\/g\/[a-z0-9]{6}$/);
   await expect(x.locator('#role')).toHaveText('You are X');
   await expect(x.locator('#opponent')).toHaveText('Waiting for opponent…');
@@ -62,6 +63,8 @@ test('rematch swaps roles live, without reloading', async ({ browser }) => {
   const o = await oCtx.newPage();
 
   await x.goto('/');
+  await x.locator('#new-game').click();
+  await expect(x).toHaveURL(/\/g\/[a-z0-9]{6}$/);
   const gameURL = x.url();
   await o.goto(gameURL);
   await expect(x.locator('#opponent')).toHaveText('Opponent joined');

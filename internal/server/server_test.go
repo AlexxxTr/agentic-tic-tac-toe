@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -103,12 +104,27 @@ func (e *env) wantRedirect(r result, loc string) {
 	}
 }
 
-// newGame visits / and returns the game path it redirected to.
+// post sends an empty POST (as the landing page's form does).
+func (e *env) post(c *http.Client, path string) result {
+	e.t.Helper()
+	resp, err := c.Post(e.ts.URL+path, "application/x-www-form-urlencoded", nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return result{resp.StatusCode, resp.Header.Get("Location"), string(b), resp.Cookies()}
+}
+
+// newGame presses "New game" (POST /new) and returns the game path it redirected to.
 func (e *env) newGame(c *http.Client) string {
 	e.t.Helper()
-	r := e.get(c, "/")
+	r := e.post(c, "/new")
 	if r.status != http.StatusSeeOther || !strings.HasPrefix(r.location, "/g/") {
-		e.t.Fatalf("GET / = %d %q, want 303 /g/...", r.status, r.location)
+		e.t.Fatalf("POST /new = %d %q, want 303 /g/...", r.status, r.location)
 	}
 	return r.location
 }
@@ -156,9 +172,9 @@ func TestHealth(t *testing.T) {
 func TestFirstVisitorGetsXAndCookie(t *testing.T) {
 	e := newEnv(t)
 	c := e.client()
-	r := e.get(c, "/")
+	r := e.post(c, "/new")
 	if r.status != http.StatusSeeOther || !strings.HasPrefix(r.location, "/g/") {
-		t.Fatalf("GET / = %d %q", r.status, r.location)
+		t.Fatalf("POST /new = %d %q", r.status, r.location)
 	}
 	if len(r.cookies) != 1 {
 		t.Fatalf("got %d cookies, want 1", len(r.cookies))
@@ -173,6 +189,88 @@ func TestFirstVisitorGetsXAndCookie(t *testing.T) {
 		if !strings.Contains(page.body, want) {
 			t.Errorf("game page lacks %q", want)
 		}
+	}
+}
+
+func TestLandingWithoutGame(t *testing.T) {
+	e := newEnv(t)
+	c := e.client()
+	r := e.get(c, "/")
+	if r.status != http.StatusOK {
+		t.Fatalf("GET / = %d, want 200 landing", r.status)
+	}
+	for _, want := range []string{`<form method="post" action="/new">`, `<button id="new-game" type="submit"`, `href="` + asset("app.css") + `"`, `src="` + asset("app.js") + `"`, `id="theme-toggle"`} {
+		if !strings.Contains(r.body, want) {
+			t.Errorf("landing lacks %q", want)
+		}
+	}
+	if len(r.cookies) != 0 {
+		t.Error("landing must not create a session")
+	}
+}
+
+func TestLandingAfterFinishedOrExpired(t *testing.T) {
+	e := newEnv(t)
+	c := e.client()
+	path := e.newGame(c)
+	e.finish(path)
+	if r := e.get(c, "/"); r.status != http.StatusOK || !strings.Contains(r.body, `id="new-game"`) {
+		t.Fatalf("GET / after finished game = %d, want landing", r.status)
+	}
+
+	d := e.client()
+	e.newGame(d)
+	e.clock.Advance(61 * time.Minute)
+	if r := e.get(d, "/"); r.status != http.StatusOK || !strings.Contains(r.body, `id="new-game"`) {
+		t.Fatalf("GET / with expired session = %d, want landing", r.status)
+	}
+}
+
+func TestIndexRedirectsOngoingGame(t *testing.T) {
+	e := newEnv(t)
+	c := e.client()
+	path := e.newGame(c)
+	e.wantRedirect(e.get(c, "/"), path)
+}
+
+func TestPostNewReusesOngoingGame(t *testing.T) {
+	e := newEnv(t)
+	c := e.client()
+	path := e.newGame(c)
+	e.wantRedirect(e.post(c, "/new"), path)
+	e.wantRole(c, path, "X")
+}
+
+func TestNewRejectsGET(t *testing.T) {
+	e := newEnv(t)
+	if r := e.get(e.client(), "/new"); r.status != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /new = %d, want 405", r.status)
+	}
+}
+
+func TestAssetFunc(t *testing.T) {
+	e := newEnv(t)
+	body, err := staticFS.ReadFile("static/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "/static/app.css?v=" + contentHash(body)
+	if got := asset("app.css"); got != want || !regexp.MustCompile(`^/static/app\.css\?v=[0-9a-f]{8}$`).MatchString(got) {
+		t.Fatalf("asset(app.css) = %q, want %q", got, want)
+	}
+	if contentHash(body) == contentHash(append(body, '\n')) {
+		t.Fatal("hash must change with content")
+	}
+	if got := asset("missing.css"); got != "/static/missing.css" {
+		t.Fatalf("asset(missing) = %q", got)
+	}
+	resp, err := e.ts.Client().Get(e.ts.URL + want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Cache-Control"), "immutable") {
+		t.Fatalf("GET %s = %d %q", want, resp.StatusCode, resp.Header.Get("Cache-Control"))
 	}
 }
 

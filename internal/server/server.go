@@ -3,10 +3,14 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"html/template"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +26,46 @@ var templateFS embed.FS
 //
 //go:embed static
 var staticFS embed.FS
+
+// assetVersions maps a static file name to a short hash of its content.
+// Computed once at package init from the embedded FS.
+var assetVersions = func() map[string]string {
+	m := make(map[string]string)
+	entries, err := fs.ReadDir(staticFS, "static")
+	if err != nil {
+		return m
+	}
+	for _, e := range entries {
+		if b, err := fs.ReadFile(staticFS, "static/"+e.Name()); err == nil {
+			m[e.Name()] = contentHash(b)
+		}
+	}
+	return m
+}()
+
+// contentHash is the cache-busting token: first 8 hex chars of SHA-256.
+func contentHash(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:4])
+}
+
+// asset returns the URL of a static file with a content-hash query
+// (e.g. "/static/app.css?v=1a2b3c4d"), so it can be cached forever.
+func asset(name string) string {
+	u := "/static/" + name
+	if v := assetVersions[strings.TrimPrefix(name, "/")]; v != "" {
+		u += "?v=" + v
+	}
+	return u
+}
+
+// templateFuncs are available to every page template.
+var templateFuncs = template.FuncMap{"asset": asset}
+
+// parseTemplates parses the named files from templateFS with templateFuncs.
+func parseTemplates(files ...string) *template.Template {
+	return template.Must(template.New("").Funcs(templateFuncs).ParseFS(templateFS, files...))
+}
 
 // Options configures a Server. Zero values are valid.
 type Options struct {
@@ -68,8 +112,9 @@ func New(logger *slog.Logger, st *store.Store, opts Options) *Server {
 		pages:  make(map[string]*template.Template),
 		hub:    newHub(),
 	}
-	s.pages["game"] = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/game.html", "templates/board.html"))
-	s.pages["error"] = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/error.html"))
+	s.pages["game"] = parseTemplates("templates/base.html", "templates/game.html", "templates/board.html")
+	s.pages["error"] = parseTemplates("templates/base.html", "templates/error.html")
+	s.pages["landing"] = parseTemplates("templates/base.html", "templates/landing.html")
 	s.routes()
 	if opts.CleanupInterval >= 0 {
 		var ctx context.Context
@@ -83,6 +128,7 @@ func New(logger *slog.Logger, st *store.Store, opts Options) *Server {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /{$}", s.handleIndex)
+	s.mux.HandleFunc("POST /new", s.handleNew)
 	s.mux.HandleFunc("GET /g/{id}", s.handleGame)
 	s.mux.HandleFunc("GET /g/{id}/board", s.handleBoard)
 	s.mux.HandleFunc("POST /g/{id}/move", s.handleMove)

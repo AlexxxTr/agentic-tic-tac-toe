@@ -1,0 +1,24 @@
+{{define "content"}}
+<section class="hero" aria-labelledby="hero-title">
+<div>
+<h1 id="hero-title">Tic-tac-toe, <span class="accent">played live</span></h1>
+<p class="lead">Start a game, send the link to a friend, and watch every move land on both screens.</p>
+<form method="post" action="/new">
+<button id="new-game" type="submit" class="btn btn-lg">New game</button>
+</form>
+</div>
+<div class="mini-board" aria-hidden="true">
+<span data-mark="X" class="win" style="--i:0">X</span><span data-mark="O" style="--i:1">O</span><span style="--i:2"></span>
+<span style="--i:3"></span><span data-mark="X" class="win" style="--i:4">X</span><span data-mark="O" style="--i:5">O</span>
+<span style="--i:6"></span><span style="--i:7"></span><span data-mark="X" class="win" style="--i:8">X</span>
+</div>
+</section>
+<section class="how" aria-labelledby="how-title">
+<h2 id="how-title">How it works</h2>
+<ol class="steps">
+<li><span class="step-num" aria-hidden="true">1</span><h3>Start a game</h3><p>Press New game. You play X and get the first move.</p></li>
+<li><span class="step-num" aria-hidden="true">2</span><h3>Share the link</h3><p>Send the game link to a friend. The first to open it joins as O.</p></li>
+<li><span class="step-num" aria-hidden="true">3</span><h3>Play live</h3><p>Moves show up instantly on both screens. Finished? A rematch swaps your sides.</p></li>
+</ol>
+</section>
+{{end}}
