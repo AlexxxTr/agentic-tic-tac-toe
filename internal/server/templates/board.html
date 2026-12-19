@@ -1,10 +1,23 @@
 {{define "board"}}<div id="board"{{if .OOB}} hx-swap-oob="true"{{end}}>
-<p id="role">You are {{.Role}}</p>
-{{if .OpponentJoined}}<p id="opponent">Opponent joined</p>{{else}}<p id="opponent">Waiting for opponent…</p>{{end}}
-<p id="status" class="status" aria-live="polite">{{.Status}}</p>
-{{with .Error}}<p id="move-error" class="error" role="alert">{{.}}</p>{{end}}
+<div class="game" data-state="{{.State}}" data-mark="{{.YourMark}}">
+<div class="players">
+<div class="player player-you{{if eq .State "your-turn"}} turn{{end}}{{if eq .State "won"}} winner{{end}}" data-mark="{{.YourMark}}">
+<span class="player-mark" aria-hidden="true">{{.YourMark}}</span>
+<span class="player-text"><span class="player-name">You</span><span id="role" class="sr-only">You are {{.Role}}</span><span class="player-sub" aria-hidden="true">{{.YouSub}}</span></span>
+<svg class="crown" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/></svg>
+</div>
+<span class="versus" aria-hidden="true">vs</span>
+<div class="player player-opp{{if eq .State "their-turn"}} turn{{end}}{{if eq .State "lost"}} winner{{end}}{{if not .OpponentJoined}} away{{end}}" data-mark="{{.OppMark}}">
+<span class="player-mark" aria-hidden="true">{{.OppMark}}</span>
+<span class="player-text"><span class="player-name">Opponent</span>{{if .OpponentJoined}}<span id="opponent" class="sr-only">Opponent joined</span>{{else}}<span id="opponent" class="sr-only">Waiting for opponent…</span>{{end}}<span class="player-sub" aria-hidden="true">{{.OppSub}}</span></span>
+<svg class="crown" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/></svg>
+<span class="turn-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+</div>
+</div>
+<p id="status" class="status" data-state="{{.State}}" aria-live="polite">{{.Status}}</p>
+<div class="board-wrap">
 <form method="post" action="/g/{{.GameID}}/move" hx-post="/g/{{.GameID}}/move" hx-target="#board" hx-swap="outerHTML">
-<div class="grid" role="group" aria-label="Board">
+<div class="grid" role="group" aria-label="Board" tabindex="-1">
 {{- range .Cells}}
 {{if .Mark}}<button type="button" class="cell{{if .Win}} win{{end}}" data-cell="{{.Index}}" data-mark="{{.Mark}}" disabled aria-label="Row {{.Row}}, column {{.Col}}: {{.Mark}}{{if .Win}} (winning line){{end}}">{{.Mark}}</button>
 {{- else}}<button type="submit" class="cell" name="cell" value="{{.Index}}" data-cell="{{.Index}}"{{if not $.CanMove}} disabled{{end}} aria-label="Place {{$.Role}} in row {{.Row}}, column {{.Col}}"></button>
@@ -12,9 +25,29 @@
 {{- end}}
 </div>
 </form>
+{{if eq .State "won"}}<div class="confetti" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>{{end}}
+</div>
+{{with .Error}}<p id="move-error" class="error" role="alert">{{.}}</p>{{end}}
+{{if not .OpponentJoined}}<section class="share-panel" aria-labelledby="share-title">
+<div class="share-head">
+<h2 id="share-title">Invite a friend</h2>
+<p id="copy-status" class="copy-status" role="status" aria-live="polite"></p>
+</div>
+<p class="share-hint">Send them this link. The game starts as soon as they open it.</p>
+<div class="share-row">
+<a id="share-link" class="share-link" href="{{.ShareURL}}"><span class="share-host">{{.ShareHost}}</span><span class="share-path">{{.SharePath}}</span></a>
+<button id="copy-link" type="button" class="btn btn-copy" data-url="{{.ShareURL}}">Copy link</button>
+</div>
+</section>{{end}}
+{{if .Finished}}<div class="result">
 {{if .CanRematch}}<form class="rematch" method="post" action="/g/{{.GameID}}/rematch" hx-post="/g/{{.GameID}}/rematch" hx-target="#board" hx-swap="outerHTML">
-{{if .OppRematch}}<p id="rematch-status">Opponent wants a rematch</p>{{end}}
-<button id="rematch" class="btn" type="submit">Rematch</button>
+{{if .OppRematch}}<p id="rematch-status" class="rematch-status offer">Opponent wants a rematch</p>{{end}}
+<button id="rematch" class="btn btn-lg btn-rematch" type="submit">{{if .OppRematch}}Accept rematch{{else}}Rematch{{end}}</button>
 </form>{{end}}
-{{if .WaitRematch}}<p id="rematch-status">Waiting for opponent to accept rematch</p>{{end}}
+{{if .WaitRematch}}<p id="rematch-status" class="rematch-status wait">Waiting for opponent to accept rematch</p>{{end}}
+<form class="new-game" method="post" action="/new">
+<button id="new-game-after" class="btn btn-secondary" type="submit">New game</button>
+</form>
+</div>{{end}}
+</div>
 </div>{{end}}

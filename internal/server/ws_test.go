@@ -134,8 +134,8 @@ func TestWSOtherGamesNotNotified(t *testing.T) {
 
 func TestHubDropsSlowClientWithoutBlocking(t *testing.T) {
 	h := newHub()
-	c := h.register("g", "X")
-	render := func(string) ([]byte, error) { return []byte("m"), nil }
+	c := h.register("g", "X", "")
+	render := func(*client) ([]byte, error) { return []byte("m"), nil }
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
