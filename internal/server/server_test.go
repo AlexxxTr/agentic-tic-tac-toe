@@ -42,7 +42,9 @@ type env struct {
 	clock *clock
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvOpts(t, Options{}) }
+
+func newEnvOpts(t *testing.T, opts Options) *env {
 	t.Helper()
 	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "ttt.db"))
 	if err != nil {
@@ -50,9 +52,11 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	clk := &clock{t: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
-	srv := New(slog.New(slog.NewTextHandler(io.Discard, nil)), st, Options{Now: clk.Now})
+	opts.Now = clk.Now
+	srv := New(slog.New(slog.NewTextHandler(io.Discard, nil)), st, opts)
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
+	t.Cleanup(srv.Close) // runs first: stops cleanup job, drops websockets
 	return &env{t: t, ts: ts, srv: srv, store: st, clock: clk}
 }
 

@@ -2,10 +2,12 @@
 package server
 
 import (
+	"context"
 	"embed"
 	"html/template"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/AlexxxTr/agentic-tic-tac-toe/internal/store"
@@ -27,6 +29,12 @@ type Options struct {
 	Now func() time.Time
 	// CookieSecure sets the Secure flag on the session cookie.
 	CookieSecure bool
+	// CleanupInterval is how often idle games and expired sessions are
+	// deleted; defaults to one minute, negative disables the background job.
+	CleanupInterval time.Duration
+	// IdleTimeout is how long a game may go without updates (and without a
+	// valid player session) before it is deleted; defaults to sessionTTL.
+	IdleTimeout time.Duration
 }
 
 // Server is the root HTTP handler.
@@ -37,12 +45,20 @@ type Server struct {
 	mux    *http.ServeMux
 	pages  map[string]*template.Template
 	hub    *hub
+	stop   context.CancelFunc // stops the cleanup goroutine
+	bg     sync.WaitGroup
 }
 
 // New builds a Server with all routes registered.
 func New(logger *slog.Logger, st *store.Store, opts Options) *Server {
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.CleanupInterval == 0 {
+		opts.CleanupInterval = time.Minute
+	}
+	if opts.IdleTimeout == 0 {
+		opts.IdleTimeout = sessionTTL
 	}
 	s := &Server{
 		logger: logger,
@@ -55,6 +71,12 @@ func New(logger *slog.Logger, st *store.Store, opts Options) *Server {
 	s.pages["game"] = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/game.html", "templates/board.html"))
 	s.pages["error"] = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/error.html"))
 	s.routes()
+	if opts.CleanupInterval >= 0 {
+		var ctx context.Context
+		ctx, s.stop = context.WithCancel(context.Background())
+		s.bg.Add(1)
+		go s.cleanupLoop(ctx, opts.CleanupInterval)
+	}
 	return s
 }
 
@@ -64,6 +86,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /g/{id}", s.handleGame)
 	s.mux.HandleFunc("GET /g/{id}/board", s.handleBoard)
 	s.mux.HandleFunc("POST /g/{id}/move", s.handleMove)
+	s.mux.HandleFunc("POST /g/{id}/rematch", s.handleRematch)
 	s.mux.HandleFunc("GET /g/{id}/ws", s.handleWS)
 	s.mux.Handle("GET /static/", cacheForever(http.FileServerFS(staticFS)))
 	s.mux.HandleFunc("GET /error/{reason}", s.handleError)

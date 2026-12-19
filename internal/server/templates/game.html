@@ -14,7 +14,6 @@
 {{end}}
 {{define "content"}}
 <p>Game <strong id="game-id">{{.GameID}}</strong></p>
-<p id="role">You are {{.Role}}</p>
 <p>Share this link with your opponent: <a id="share-link" href="/g/{{.GameID}}">{{.ShareURL}}</a></p>
 <div id="live" hx-ext="ws" ws-connect="/g/{{.GameID}}/ws">
 {{template "board" .Board}}

@@ -29,18 +29,28 @@ var (
 	ErrGameFull = errors.New("store: game is full")
 	// ErrVersionConflict means an optimistic-concurrency check failed.
 	ErrVersionConflict = errors.New("store: version conflict")
+	// ErrRematchUnavailable means the game is still in progress, a seat is
+	// empty, or the role is not X/O.
+	ErrRematchUnavailable = errors.New("store: rematch unavailable")
 )
+
+// statusInProgress is the only Status value the store interprets: a rematch
+// may be requested once the game is no longer in progress.
+const statusInProgress = "in_progress"
 
 // Game is a persisted game row. Board, Turn and Status are opaque strings
 // owned by the caller. XSession/OSession are empty when the seat is free.
 type Game struct {
-	ID        string
-	Board     string
-	Turn      string
-	Status    string
-	XSession  string
-	OSession  string
-	Version   int64
+	ID       string
+	Board    string
+	Turn     string
+	Status   string
+	XSession string
+	OSession string
+	Version  int64
+	// XRematch/ORematch are set once that seat asked for a rematch.
+	XRematch  bool
+	ORematch  bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -163,9 +173,10 @@ func (s *Store) GetGame(ctx context.Context, id string) (Game, error) {
 	var g Game
 	var xs, osess sql.NullString
 	var created, updated int64
-	err := s.db.QueryRowContext(ctx, `SELECT id, board, turn, status, x_session, o_session, version, created_at, updated_at
+	var xr, or int
+	err := s.db.QueryRowContext(ctx, `SELECT id, board, turn, status, x_session, o_session, version, x_rematch, o_rematch, created_at, updated_at
 		FROM games WHERE id = ?`, id).
-		Scan(&g.ID, &g.Board, &g.Turn, &g.Status, &xs, &osess, &g.Version, &created, &updated)
+		Scan(&g.ID, &g.Board, &g.Turn, &g.Status, &xs, &osess, &g.Version, &xr, &or, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Game{}, ErrNotFound
 	}
@@ -173,6 +184,7 @@ func (s *Store) GetGame(ctx context.Context, id string) (Game, error) {
 		return Game{}, fmt.Errorf("store: get game: %w", err)
 	}
 	g.XSession, g.OSession = xs.String, osess.String
+	g.XRematch, g.ORematch = xr != 0, or != 0
 	g.CreatedAt, g.UpdatedAt = time.UnixMilli(created), time.UnixMilli(updated)
 	return g, nil
 }
@@ -262,4 +274,114 @@ func (s *Store) UpdateGameState(ctx context.Context, id, board, turn, status str
 		return err
 	}
 	return ErrVersionConflict
+}
+
+// RequestRematch records that role wants a rematch. It is only allowed when
+// the game is not in progress and both seats are taken (else
+// ErrRematchUnavailable). Asking twice is a no-op. When both seats have
+// asked, the same transaction swaps the seats (and the sessions' roles),
+// resets the game to the given fresh state, clears the flags and bumps the
+// version; swapped is then true.
+func (s *Store) RequestRematch(ctx context.Context, gameID, role, board, turn, status string, now time.Time) (swapped bool, err error) {
+	if role != "X" && role != "O" {
+		return false, ErrRematchUnavailable
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("store: rematch: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var st string
+	var xs, osess sql.NullString
+	var xr, or int
+	var version int64
+	err = tx.QueryRowContext(ctx, `SELECT status, x_session, o_session, x_rematch, o_rematch, version
+		FROM games WHERE id = ?`, gameID).Scan(&st, &xs, &osess, &xr, &or, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: rematch: %w", err)
+	}
+	if st == statusInProgress || !xs.Valid || !osess.Valid {
+		return false, ErrRematchUnavailable
+	}
+	if role == "X" {
+		xr = 1
+	} else {
+		or = 1
+	}
+
+	var res sql.Result
+	if xr == 1 && or == 1 {
+		swapped = true
+		res, err = tx.ExecContext(ctx, `UPDATE games SET x_session = o_session, o_session = x_session,
+			board = ?, turn = ?, status = ?, x_rematch = 0, o_rematch = 0, version = version + 1, updated_at = ?
+			WHERE id = ? AND version = ?`, board, turn, status, now.UnixMilli(), gameID, version)
+	} else {
+		res, err = tx.ExecContext(ctx, `UPDATE games SET x_rematch = ?, o_rematch = ?, updated_at = ?
+			WHERE id = ? AND version = ?`, xr, or, now.UnixMilli(), gameID, version)
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: rematch: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, ErrVersionConflict
+	}
+	if swapped {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET role = CASE role WHEN 'X' THEN 'O' ELSE 'X' END
+			WHERE game_id = ? AND id IN (?, ?)`, gameID, xs.String, osess.String); err != nil {
+			return false, fmt.Errorf("store: rematch: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("store: rematch: %w", err)
+	}
+	return swapped, nil
+}
+
+// DeleteExpired removes sessions that expired at now, then games not updated
+// for idle that no longer have any session (a game with a session that is
+// still valid is never deleted: sessions slide on every player request, so a
+// game lives until idle after the last update OR the last player activity).
+// It returns the deleted game IDs and the number of expired sessions removed.
+func (s *Store) DeleteExpired(ctx context.Context, now time.Time, idle time.Duration) (gameIDs []string, sessions int, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: delete expired: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, now.UnixMilli())
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: delete expired sessions: %w", err)
+	}
+	n, _ := res.RowsAffected()
+
+	rows, err := tx.QueryContext(ctx, `DELETE FROM games WHERE updated_at < ?
+		AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.game_id = games.id) RETURNING id`,
+		now.Add(-idle).UnixMilli())
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: delete idle games: %w", err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, 0, fmt.Errorf("store: delete idle games: %w", err)
+		}
+		gameIDs = append(gameIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, 0, fmt.Errorf("store: delete idle games: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, 0, fmt.Errorf("store: delete idle games: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, 0, fmt.Errorf("store: delete expired: %w", err)
+	}
+	return gameIDs, int(n), nil
 }

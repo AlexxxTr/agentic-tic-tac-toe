@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"net/http"
 	"sync"
@@ -20,10 +21,10 @@ const (
 
 // client is one live websocket connection of a player.
 type client struct {
-	role string
-	send chan []byte
-	done chan struct{} // closed when the client is removed from the hub
-	once sync.Once
+	session string // session ID; the seat (role) is resolved at send time since rematches swap seats
+	send    chan []byte
+	done    chan struct{} // closed when the client is removed from the hub
+	once    sync.Once
 }
 
 func (c *client) close() { c.once.Do(func() { close(c.done) }) }
@@ -39,13 +40,13 @@ type hub struct {
 func newHub() *hub { return &hub{games: make(map[string]map[*client]struct{})} }
 
 // register adds a connection for gameID; it returns nil once the hub is closed.
-func (h *hub) register(gameID, role string) *client {
+func (h *hub) register(gameID, session string) *client {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return nil
 	}
-	c := &client{role: role, send: make(chan []byte, wsSendBuffer), done: make(chan struct{})}
+	c := &client{session: session, send: make(chan []byte, wsSendBuffer), done: make(chan struct{})}
 	if h.games[gameID] == nil {
 		h.games[gameID] = make(map[*client]struct{})
 	}
@@ -65,25 +66,31 @@ func (h *hub) unregister(gameID string, c *client) {
 	h.handler.Done()
 }
 
-// broadcast queues render(role) for every connection of gameID. It never
+// broadcast queues render(session) for every connection of gameID. It never
 // blocks: a connection whose queue is full is dropped (the client reconnects
-// and is resynced on connect).
-func (h *hub) broadcast(gameID string, render func(role string) ([]byte, error)) {
+// and is resynced on connect). render is called under the hub lock.
+func (h *hub) broadcast(gameID string, render func(session string) ([]byte, error)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	cache := map[string][]byte{}
 	for c := range h.games[gameID] {
-		msg, ok := cache[c.role]
-		if !ok {
-			var err error
-			if msg, err = render(c.role); err != nil {
-				continue
-			}
-			cache[c.role] = msg
+		msg, err := render(c.session)
+		if err != nil {
+			continue
 		}
 		select {
 		case c.send <- msg:
 		default:
+			c.close()
+		}
+	}
+}
+
+// dropGames disconnects every connection of the given (deleted) games.
+func (h *hub) dropGames(gameIDs []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range gameIDs {
+		for c := range h.games[id] {
 			c.close()
 		}
 	}
@@ -103,8 +110,45 @@ func (h *hub) close() {
 	h.handler.Wait()
 }
 
-// Close disconnects all websocket clients. Call it on shutdown.
-func (s *Server) Close() { s.hub.close() }
+// Close stops the cleanup job and disconnects all websocket clients. Call it
+// on shutdown.
+func (s *Server) Close() {
+	if s.stop != nil {
+		s.stop()
+	}
+	s.bg.Wait()
+	s.hub.close()
+}
+
+func (s *Server) cleanupLoop(ctx context.Context, every time.Duration) {
+	defer s.bg.Done()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.cleanup(ctx)
+		}
+	}
+}
+
+// cleanup deletes expired sessions and idle games and disconnects the
+// websocket clients of the deleted games.
+func (s *Server) cleanup(ctx context.Context) {
+	gameIDs, sessions, err := s.store.DeleteExpired(ctx, s.opts.Now(), s.opts.IdleTimeout)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.Error("cleanup", "err", err)
+		}
+		return
+	}
+	s.hub.dropGames(gameIDs)
+	if len(gameIDs) > 0 || sessions > 0 {
+		s.logger.Info("cleanup", "games", len(gameIDs), "sessions", sessions)
+	}
+}
 
 // renderOOB renders the board for role as an out-of-band swap fragment.
 func (s *Server) renderOOB(g store.Game, role string) ([]byte, error) {
@@ -128,12 +172,22 @@ func (s *Server) broadcast(ctx context.Context, gameID string) {
 		s.logger.Error("broadcast: get game", "game", gameID, "err", err)
 		return
 	}
-	s.hub.broadcast(gameID, func(role string) ([]byte, error) {
+	cache := map[string][]byte{} // by role
+	s.hub.broadcast(gameID, func(session string) ([]byte, error) {
+		role := roleOf(g, session)
+		if role == "" {
+			return nil, store.ErrNotFound // no longer seated here
+		}
+		if b, ok := cache[role]; ok {
+			return b, nil
+		}
 		b, err := s.renderOOB(g, role)
 		if err != nil {
 			s.logger.Error("broadcast: render", "game", gameID, "err", err)
+			return nil, err
 		}
-		return b, err
+		cache[role] = b
+		return b, nil
 	})
 }
 
@@ -143,7 +197,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	c := s.hub.register(id, sess.Role)
+	c := s.hub.register(id, sess.ID)
 	if c == nil {
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 		return
@@ -160,7 +214,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// Resync right away: anything that happened since the page was rendered
 	// (or while the client was reconnecting) is delivered now.
 	if g, err := s.store.GetGame(ctx, id); err == nil {
-		if msg, err := s.renderOOB(g, sess.Role); err == nil {
+		if msg, err := s.renderOOB(g, cmp.Or(roleOf(g, sess.ID), sess.Role)); err == nil {
 			select {
 			case c.send <- msg:
 			default:
@@ -196,4 +250,17 @@ func (s *Server) write(ctx context.Context, conn *websocket.Conn, typ websocket.
 	wctx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
 	defer cancel()
 	return conn.Write(wctx, typ, msg) == nil
+}
+
+// roleOf returns the seat the session currently holds in g ("" if none).
+func roleOf(g store.Game, sessionID string) string {
+	switch sessionID {
+	case "":
+		return ""
+	case g.XSession:
+		return "X"
+	case g.OSession:
+		return "O"
+	}
+	return ""
 }

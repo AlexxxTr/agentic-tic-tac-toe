@@ -1,0 +1,4 @@
+ALTER TABLE games ADD COLUMN x_rematch INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE games ADD COLUMN o_rematch INTEGER NOT NULL DEFAULT 0;
+
+CREATE INDEX games_updated_at ON games(updated_at);
