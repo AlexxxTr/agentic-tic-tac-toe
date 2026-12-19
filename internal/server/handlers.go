@@ -1,0 +1,245 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/AlexxxTr/agentic-tic-tac-toe/internal/game"
+	"github.com/AlexxxTr/agentic-tic-tac-toe/internal/ids"
+	"github.com/AlexxxTr/agentic-tic-tac-toe/internal/store"
+)
+
+const (
+	cookieName = "ttt_session"
+	sessionTTL = time.Hour
+)
+
+var inProgress = game.InProgress.String()
+
+// currentSession returns the request's valid (present, unexpired) session.
+func (s *Server) currentSession(r *http.Request, now time.Time) (store.Session, bool, error) {
+	c, err := r.Cookie(cookieName)
+	if err != nil || c.Value == "" {
+		return store.Session{}, false, nil
+	}
+	sess, err := s.store.GetSession(r.Context(), c.Value, now)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Session{}, false, nil
+	}
+	if err != nil {
+		return store.Session{}, false, err
+	}
+	return sess, true, nil
+}
+
+// touch slides the session expiry and refreshes the cookie.
+func (s *Server) touch(w http.ResponseWriter, r *http.Request, id string, now time.Time) error {
+	if err := s.store.TouchSession(r.Context(), id, now.Add(sessionTTL)); err != nil {
+		return err
+	}
+	s.setCookie(w, id)
+	return nil
+}
+
+func (s *Server) setCookie(w http.ResponseWriter, id string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieName,
+		Value:    id,
+		Path:     "/",
+		MaxAge:   int(sessionTTL / time.Second),
+		HttpOnly: true,
+		Secure:   s.opts.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// ongoing reports whether the game exists and is still in progress.
+func (s *Server) ongoing(ctx context.Context, gameID string) (store.Game, bool, error) {
+	g, err := s.store.GetGame(ctx, gameID)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Game{}, false, nil
+	}
+	if err != nil {
+		return store.Game{}, false, err
+	}
+	return g, g.Status == inProgress, nil
+}
+
+// claim seats a fresh session in the game and sets the cookie.
+func (s *Server) claim(w http.ResponseWriter, r *http.Request, gameID string, now time.Time) (string, error) {
+	sid := ids.NewSessionID()
+	role, err := s.store.ClaimSeat(r.Context(), gameID, sid, now.Add(sessionTTL), now)
+	if err != nil {
+		return "", err
+	}
+	s.setCookie(w, sid)
+	return role, nil
+}
+
+func (s *Server) createGame(ctx context.Context, now time.Time) (string, error) {
+	g := game.New()
+	for range 5 {
+		id := ids.NewGameID()
+		err := s.store.CreateGame(ctx, id, g.String(), g.Turn.String(), g.Status.String(), now)
+		if errors.Is(err, store.ErrGameExists) {
+			continue
+		}
+		return id, err
+	}
+	return "", fmt.Errorf("create game: %w", store.ErrGameExists)
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	now := s.opts.Now()
+	sess, ok, err := s.currentSession(r, now)
+	if err != nil {
+		s.internalError(w, "get session", err)
+		return
+	}
+	if ok {
+		_, live, err := s.ongoing(r.Context(), sess.GameID)
+		if err != nil {
+			s.internalError(w, "get game", err)
+			return
+		}
+		if live {
+			if err := s.touch(w, r, sess.ID, now); err != nil {
+				s.internalError(w, "touch session", err)
+				return
+			}
+			redirect(w, r, "/g/"+sess.GameID)
+			return
+		}
+	}
+
+	id, err := s.createGame(r.Context(), now)
+	if err != nil {
+		s.internalError(w, "create game", err)
+		return
+	}
+	if _, err := s.claim(w, r, id, now); err != nil {
+		s.internalError(w, "claim seat", err)
+		return
+	}
+	redirect(w, r, "/g/"+id)
+}
+
+type gamePage struct {
+	Title          string
+	GameID         string
+	Role           string
+	ShareURL       string
+	OpponentJoined bool
+}
+
+func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
+	now := s.opts.Now()
+	id := r.PathValue("id")
+	if !ids.ValidGameID(id) {
+		redirect(w, r, "/error/not-found")
+		return
+	}
+	g, err := s.store.GetGame(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		redirect(w, r, "/error/not-found")
+		return
+	}
+	if err != nil {
+		s.internalError(w, "get game", err)
+		return
+	}
+
+	sess, ok, err := s.currentSession(r, now)
+	if err != nil {
+		s.internalError(w, "get session", err)
+		return
+	}
+	var role string
+	switch {
+	case ok && sess.GameID == id:
+		if err := s.touch(w, r, sess.ID, now); err != nil {
+			s.internalError(w, "touch session", err)
+			return
+		}
+		role = sess.Role
+	default:
+		if ok {
+			// One session = one game: refuse while the other game is ongoing.
+			// A finished (or deleted) other game no longer binds the browser.
+			_, live, err := s.ongoing(r.Context(), sess.GameID)
+			if err != nil {
+				s.internalError(w, "get game", err)
+				return
+			}
+			if live {
+				redirect(w, r, "/error/other-game")
+				return
+			}
+		}
+		role, err = s.claim(w, r, id, now)
+		if errors.Is(err, store.ErrGameFull) {
+			redirect(w, r, "/error/full")
+			return
+		}
+		if err != nil {
+			s.internalError(w, "claim seat", err)
+			return
+		}
+		// Reload so the page reflects our own seat claim.
+		if g, err = s.store.GetGame(r.Context(), id); err != nil {
+			s.internalError(w, "get game", err)
+			return
+		}
+	}
+
+	opponent := g.OSession
+	if role == "O" {
+		opponent = g.XSession
+	}
+	s.render(w, http.StatusOK, "game", gamePage{
+		Title:          "Game " + id,
+		GameID:         id,
+		Role:           role,
+		ShareURL:       shareURL(r, id),
+		OpponentJoined: opponent != "",
+	})
+}
+
+func shareURL(r *http.Request, id string) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host + "/g/" + id
+}
+
+type errorPage struct {
+	Title   string
+	Message string
+	// CurrentGame links back to the visitor's game for the other-game error.
+	CurrentGame string
+}
+
+var errorMessages = map[string]string{
+	"full":       "This game already has two players.",
+	"not-found":  "That game does not exist or has expired.",
+	"other-game": "You are already playing another game. Finish it before joining a new one.",
+}
+
+func (s *Server) handleError(w http.ResponseWriter, r *http.Request) {
+	msg, ok := errorMessages[r.PathValue("reason")]
+	if !ok {
+		s.render(w, http.StatusNotFound, "error", errorPage{Title: "Not found", Message: "Page not found."})
+		return
+	}
+	page := errorPage{Title: "Oops", Message: msg}
+	if r.PathValue("reason") == "other-game" {
+		if sess, ok, err := s.currentSession(r, s.opts.Now()); err == nil && ok {
+			page.CurrentGame = sess.GameID
+		}
+	}
+	s.render(w, http.StatusOK, "error", page)
+}

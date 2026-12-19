@@ -20,5 +20,23 @@ Health check: `GET /health` returns `{"status":"ok"}`.
 
 Games and sessions are stored in SQLite (`modernc.org/sqlite`, pure Go, no cgo)
 by `internal/store`; schema migrations are embedded and applied on startup.
-The server will read the database path from `DB_PATH` (default `data/ttt.db`)
-once the store is wired in.
+
+## Configuration
+
+| Env var         | Default       | Meaning                                         |
+|-----------------|---------------|-------------------------------------------------|
+| `ADDR`          | `:8080`       | listen address                                  |
+| `DB_PATH`       | `data/ttt.db` | SQLite file (image: `/data/ttt.db`, a volume)   |
+| `COOKIE_SECURE` | unset         | `true` marks the session cookie `Secure` (HTTPS) |
+
+## Routes
+
+- `GET /` — back to your ongoing game, or start a new one as X.
+- `GET /g/{id}` — game page. First visitor is X, second O; a third is sent to
+  `/error/full`. A browser already playing another ongoing game is sent to
+  `/error/other-game`; unknown IDs go to `/error/not-found`.
+- `GET /error/{full|not-found|other-game}` — friendly error pages.
+- `GET /health` — health check.
+
+The session cookie `ttt_session` (HttpOnly, SameSite=Lax) holds a random
+session ID; it expires after 1 hour of inactivity and is refreshed on each visit.
