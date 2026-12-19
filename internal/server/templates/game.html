@@ -3,8 +3,10 @@
 <script src="{{asset "ws-2.0.4.min.js"}}" defer></script>
 {{end}}
 {{define "content"}}
+<div class="game-bar">
 <p class="game-meta">Game <strong id="game-id" class="game-id">{{.GameID}}</strong></p>
-<p class="share">Share this link with your opponent: <a id="share-link" href="/g/{{.GameID}}">{{.ShareURL}}</a></p>
+<p id="connection" class="connection" role="status" aria-live="polite"></p>
+</div>
 <div id="live" hx-ext="ws" ws-connect="/g/{{.GameID}}/ws">
 {{template "board" .Board}}
 </div>

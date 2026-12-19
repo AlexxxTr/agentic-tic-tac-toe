@@ -54,7 +54,7 @@ func TestRematchFlowSwapsRoles(t *testing.T) {
 		t.Fatal("repeating the request must be harmless")
 	}
 	ob := e.board(o, path)
-	if !strings.Contains(ob, "Opponent wants a rematch") || !strings.Contains(ob, `id="rematch"`) || cells(t, ob) != "XXXOO...." {
+	if !strings.Contains(ob, "Opponent wants a rematch") || !strings.Contains(ob, `id="rematch"`) || !strings.Contains(ob, "Accept rematch") || cells(t, ob) != "XXXOO...." {
 		t.Fatalf("O sees:\n%s", ob)
 	}
 	e.wantRole(x, path, "X") // nothing swapped yet

@@ -22,6 +22,7 @@ const (
 // client is one live websocket connection of a player.
 type client struct {
 	session string // session ID; the seat (role) is resolved at send time since rematches swap seats
+	share   string // invite link as this client sees the host
 	send    chan []byte
 	done    chan struct{} // closed when the client is removed from the hub
 	once    sync.Once
@@ -40,13 +41,13 @@ type hub struct {
 func newHub() *hub { return &hub{games: make(map[string]map[*client]struct{})} }
 
 // register adds a connection for gameID; it returns nil once the hub is closed.
-func (h *hub) register(gameID, session string) *client {
+func (h *hub) register(gameID, session, share string) *client {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return nil
 	}
-	c := &client{session: session, send: make(chan []byte, wsSendBuffer), done: make(chan struct{})}
+	c := &client{session: session, share: share, send: make(chan []byte, wsSendBuffer), done: make(chan struct{})}
 	if h.games[gameID] == nil {
 		h.games[gameID] = make(map[*client]struct{})
 	}
@@ -69,11 +70,11 @@ func (h *hub) unregister(gameID string, c *client) {
 // broadcast queues render(session) for every connection of gameID. It never
 // blocks: a connection whose queue is full is dropped (the client reconnects
 // and is resynced on connect). render is called under the hub lock.
-func (h *hub) broadcast(gameID string, render func(session string) ([]byte, error)) {
+func (h *hub) broadcast(gameID string, render func(c *client) ([]byte, error)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.games[gameID] {
-		msg, err := render(c.session)
+		msg, err := render(c)
 		if err != nil {
 			continue
 		}
@@ -151,8 +152,8 @@ func (s *Server) cleanup(ctx context.Context) {
 }
 
 // renderOOB renders the board for role as an out-of-band swap fragment.
-func (s *Server) renderOOB(g store.Game, role string) ([]byte, error) {
-	v, err := newBoardView(g, role)
+func (s *Server) renderOOB(g store.Game, role, shareURL string) ([]byte, error) {
+	v, err := newBoardView(g, role, shareURL)
 	if err != nil {
 		return nil, err
 	}
@@ -172,21 +173,23 @@ func (s *Server) broadcast(ctx context.Context, gameID string) {
 		s.logger.Error("broadcast: get game", "game", gameID, "err", err)
 		return
 	}
-	cache := map[string][]byte{} // by role
-	s.hub.broadcast(gameID, func(session string) ([]byte, error) {
-		role := roleOf(g, session)
+	type key struct{ role, share string }
+	cache := map[key][]byte{}
+	s.hub.broadcast(gameID, func(c *client) ([]byte, error) {
+		role := roleOf(g, c.session)
 		if role == "" {
 			return nil, store.ErrNotFound // no longer seated here
 		}
-		if b, ok := cache[role]; ok {
+		k := key{role, c.share}
+		if b, ok := cache[k]; ok {
 			return b, nil
 		}
-		b, err := s.renderOOB(g, role)
+		b, err := s.renderOOB(g, role, c.share)
 		if err != nil {
 			s.logger.Error("broadcast: render", "game", gameID, "err", err)
 			return nil, err
 		}
-		cache[role] = b
+		cache[k] = b
 		return b, nil
 	})
 }
@@ -197,7 +200,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	c := s.hub.register(id, sess.ID)
+	c := s.hub.register(id, sess.ID, shareURL(r, id))
 	if c == nil {
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 		return
@@ -214,7 +217,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// Resync right away: anything that happened since the page was rendered
 	// (or while the client was reconnecting) is delivered now.
 	if g, err := s.store.GetGame(ctx, id); err == nil {
-		if msg, err := s.renderOOB(g, cmp.Or(roleOf(g, sess.ID), sess.Role)); err == nil {
+		if msg, err := s.renderOOB(g, cmp.Or(roleOf(g, sess.ID), sess.Role), c.share); err == nil {
 			select {
 			case c.send <- msg:
 			default:
