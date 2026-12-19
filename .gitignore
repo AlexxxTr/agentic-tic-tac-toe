@@ -1,0 +1,4 @@
+/bin/
+*.db
+*.db-*
+node_modules/

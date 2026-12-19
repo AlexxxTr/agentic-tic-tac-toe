@@ -1,0 +1,4 @@
+.git
+branches
+e2e/node_modules
+*.db
