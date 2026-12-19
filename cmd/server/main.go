@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AlexxxTr/agentic-tic-tac-toe/internal/server"
+	"github.com/AlexxxTr/agentic-tic-tac-toe/internal/store"
 )
 
 func main() {
@@ -28,18 +29,31 @@ func run(logger *slog.Logger) error {
 		addr = ":8080"
 	}
 
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           server.New(logger),
-		ReadHeaderTimeout: 5 * time.Second,
+	dbPath := os.Getenv("DB_PATH")
+	if dbPath == "" {
+		dbPath = "data/ttt.db"
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+
+	srv := &http.Server{
+		Addr: addr,
+		Handler: server.New(logger, st, server.Options{
+			CookieSecure: os.Getenv("COOKIE_SECURE") == "true",
+		}),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("listening", "addr", addr)
+		logger.Info("listening", "addr", addr, "db", dbPath)
 		errCh <- srv.ListenAndServe()
 	}()
 

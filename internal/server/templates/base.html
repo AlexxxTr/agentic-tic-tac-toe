@@ -1,0 +1,19 @@
+{{define "base"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Tic-tac-toe</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+a { color: #2457c5; }
+code { background: #f2f2f2; padding: .1rem .3rem; border-radius: 4px; word-break: break-all; }
+</style>
+{{block "head" .}}{{end}}
+</head>
+<body>
+<h1><a href="/">Tic-tac-toe</a></h1>
+<main>{{block "content" .}}{{end}}</main>
+</body>
+</html>
+{{end}}

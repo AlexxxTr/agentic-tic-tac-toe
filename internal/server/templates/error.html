@@ -1,0 +1,5 @@
+{{define "content"}}
+<p id="error-message">{{.Message}}</p>
+{{if .CurrentGame}}<p><a href="/g/{{.CurrentGame}}">Back to your current game</a></p>{{end}}
+<p><a href="/">Start a new game</a></p>
+{{end}}
