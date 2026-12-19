@@ -1,4 +1,5 @@
 {{define "board"}}<div id="board"{{if .OOB}} hx-swap-oob="true"{{end}}>
+<p id="role">You are {{.Role}}</p>
 {{if .OpponentJoined}}<p id="opponent">Opponent joined</p>{{else}}<p id="opponent">Waiting for opponent…</p>{{end}}
 <p id="status" class="status" aria-live="polite">{{.Status}}</p>
 {{with .Error}}<p id="move-error" class="error" role="alert">{{.}}</p>{{end}}
@@ -11,4 +12,9 @@
 {{- end}}
 </div>
 </form>
+{{if .CanRematch}}<form method="post" action="/g/{{.GameID}}/rematch" hx-post="/g/{{.GameID}}/rematch" hx-target="#board" hx-swap="outerHTML">
+{{if .OppRematch}}<p id="rematch-status">Opponent wants a rematch</p>{{end}}
+<button id="rematch" type="submit">Rematch</button>
+</form>{{end}}
+{{if .WaitRematch}}<p id="rematch-status">Waiting for opponent to accept rematch</p>{{end}}
 </div>{{end}}

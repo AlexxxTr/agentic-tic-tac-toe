@@ -55,9 +55,18 @@ by `internal/store`; schema migrations are embedded and applied on startup.
   for each player) after every move and when the opponent joins, so both pages
   update live without reloading. Moves still go through `POST /g/{id}/move`.
   The state is sent again on every (re)connect.
+- `POST /g/{id}/rematch` — ask for a rematch (only offered once the game is
+  finished and both seats are taken). When both players have asked, the same
+  game ID restarts with the seats swapped (the previous O becomes X and moves
+  first); both pages update live over the WebSocket.
 - `GET /static/…` — vendored assets (htmx 2.0.11 + htmx ws extension 2.0.4), cached long-term.
 - `GET /error/{full|not-found|other-game}` — friendly error pages.
 - `GET /health` — health check.
 
 The session cookie `ttt_session` (HttpOnly, SameSite=Lax) holds a random
 session ID; it expires after 1 hour of inactivity and is refreshed on each visit.
+
+Cleanup: every minute a background job deletes expired sessions and games that
+were last updated over 1 hour ago and have no valid session left (a game with a
+player active in the last hour is kept). Their WebSockets are closed and the
+game URL then redirects to `/error/not-found`.

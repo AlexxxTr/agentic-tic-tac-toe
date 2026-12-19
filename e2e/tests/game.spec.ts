@@ -54,3 +54,50 @@ test('full game with live updates, then a third visitor is rejected', async ({ b
 
   await Promise.all([xCtx.close(), oCtx.close(), thirdCtx.close()]);
 });
+
+test('rematch swaps roles live, without reloading', async ({ browser }) => {
+  const xCtx = await browser.newContext();
+  const oCtx = await browser.newContext();
+  const x = await xCtx.newPage();
+  const o = await oCtx.newPage();
+
+  await x.goto('/');
+  const gameURL = x.url();
+  await o.goto(gameURL);
+  await expect(x.locator('#opponent')).toHaveText('Opponent joined');
+
+  // No rematch while the game is running.
+  await expect(x.locator('#rematch')).toHaveCount(0);
+
+  for (const [p, n] of [[x, 0], [o, 3], [x, 1], [o, 4], [x, 2]] as [Page, number][]) {
+    await cell(p, n).click();
+  }
+  await expect(status(x)).toHaveText('You won!');
+  await expect(status(o)).toHaveText('You lost');
+
+  let reloads = 0;
+  for (const p of [x, o]) p.on('framenavigated', () => reloads++);
+
+  // X asks; O is told live and sees the offer.
+  await x.locator('#rematch').click();
+  await expect(x.locator('#rematch-status')).toHaveText('Waiting for opponent to accept rematch');
+  await expect(o.locator('#rematch-status')).toHaveText('Opponent wants a rematch');
+
+  // O accepts: roles swap, board resets, previous O now moves first as X.
+  await o.locator('#rematch').click();
+  await expect(o.locator('#role')).toHaveText('You are X');
+  await expect(x.locator('#role')).toHaveText('You are O');
+  await expect(status(o)).toHaveText('Your turn');
+  await expect(status(x)).toHaveText("Opponent's turn");
+  await expect(x.locator('#board .cell:not(:empty)')).toHaveCount(0);
+  await expect(x.locator('#rematch')).toHaveCount(0);
+
+  await cell(o, 4).click();
+  await expect(cell(o, 4)).toHaveText('X');
+  await expect(cell(x, 4)).toHaveText('X'); // pushed to the new O
+  await expect(status(x)).toHaveText('Your turn');
+  expect(reloads).toBe(0);
+  expect(x.url()).toBe(gameURL);
+
+  await Promise.all([xCtx.close(), oCtx.close()]);
+});

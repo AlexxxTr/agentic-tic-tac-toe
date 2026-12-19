@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,9 @@ type boardView struct {
 	Role           string
 	OpponentJoined bool
 	CanMove        bool
+	CanRematch     bool // finished with both seats taken and we have not asked yet
+	WaitRematch    bool // we asked, the opponent has not
+	OppRematch     bool // the opponent asked, we have not
 	Status         string
 	Error          string
 	OOB            bool // render as an out-of-band swap (websocket push)
@@ -40,15 +44,18 @@ func newBoardView(g store.Game, role string) (boardView, error) {
 	if err != nil {
 		return boardView{}, err
 	}
-	opponent := g.OSession
+	opponent, mine, theirs := g.OSession, g.XRematch, g.ORematch
 	if role == "O" {
-		opponent = g.XSession
+		opponent, mine, theirs = g.XSession, g.ORematch, g.XRematch
 	}
 	v := boardView{
 		GameID:         g.ID,
 		Role:           role,
 		OpponentJoined: opponent != "",
 		CanMove:        status == game.InProgress && g.Turn == role,
+	}
+	if finished := status != game.InProgress; finished && v.OpponentJoined {
+		v.CanRematch, v.WaitRematch, v.OppRematch = !mine, mine, theirs && !mine
 	}
 	gm := game.Game{Board: board, Status: status}
 	var win [9]bool
@@ -218,4 +225,39 @@ func (s *Server) writeBoard(w http.ResponseWriter, g store.Game, role, msg strin
 	}
 	v.Error = msg
 	s.renderBoard(w, v)
+}
+
+func (s *Server) handleRematch(w http.ResponseWriter, r *http.Request) {
+	now := s.opts.Now()
+	id := r.PathValue("id")
+	sess, ok := s.gameSession(w, r, id, now)
+	if !ok {
+		return
+	}
+	fresh := game.New()
+	_, err := s.store.RequestRematch(r.Context(), id, sess.Role,
+		fresh.String(), fresh.Turn.String(), fresh.Status.String(), now)
+	var msg string
+	switch {
+	case errors.Is(err, store.ErrRematchUnavailable):
+		msg = "Rematch is not available"
+	case errors.Is(err, store.ErrVersionConflict):
+		msg = "The game changed, please try again"
+	case err != nil:
+		s.internalError(w, "rematch", err)
+		return
+	default:
+		s.broadcast(r.Context(), id)
+	}
+	if !isHX(r) {
+		redirect(w, r, "/g/"+id)
+		return
+	}
+	g, err := s.store.GetGame(r.Context(), id)
+	if err != nil {
+		s.internalError(w, "get game", err)
+		return
+	}
+	// Our seat may just have changed: resolve it from the game, not the session.
+	s.writeBoard(w, g, cmp.Or(roleOf(g, sess.ID), sess.Role), msg)
 }
