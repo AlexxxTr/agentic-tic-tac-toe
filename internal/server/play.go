@@ -20,6 +20,7 @@ type boardView struct {
 	CanMove        bool
 	Status         string
 	Error          string
+	OOB            bool // render as an out-of-band swap (websocket push)
 	Cells          [9]cellView
 }
 
@@ -183,6 +184,9 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, "apply move", err)
 			return
 		}
+	}
+	if err == nil {
+		s.broadcast(r.Context(), id)
 	}
 	if !isHX(r) {
 		redirect(w, r, "/g/"+id)

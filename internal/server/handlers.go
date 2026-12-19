@@ -188,6 +188,8 @@ func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, "claim seat", err)
 			return
 		}
+		// Tell the opponent already on the page that someone joined.
+		s.broadcast(r.Context(), id)
 		// Reload so the page reflects our own seat claim.
 		if g, err = s.store.GetGame(r.Context(), id); err != nil {
 			s.internalError(w, "get game", err)

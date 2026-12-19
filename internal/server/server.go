@@ -14,7 +14,8 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-// staticFS holds vendored assets (htmx 2.0.11 from unpkg.com/htmx.org@2.0.11/dist/htmx.min.js).
+// staticFS holds vendored assets (htmx 2.0.11 from unpkg.com/htmx.org@2.0.11/dist/htmx.min.js,
+// htmx ws extension from unpkg.com/htmx-ext-ws@2.0.4/dist/ws.min.js).
 // File names carry the version, so they can be cached forever.
 //
 //go:embed static
@@ -35,6 +36,7 @@ type Server struct {
 	opts   Options
 	mux    *http.ServeMux
 	pages  map[string]*template.Template
+	hub    *hub
 }
 
 // New builds a Server with all routes registered.
@@ -48,6 +50,7 @@ func New(logger *slog.Logger, st *store.Store, opts Options) *Server {
 		opts:   opts,
 		mux:    http.NewServeMux(),
 		pages:  make(map[string]*template.Template),
+		hub:    newHub(),
 	}
 	s.pages["game"] = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/game.html", "templates/board.html"))
 	s.pages["error"] = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/error.html"))
@@ -61,6 +64,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /g/{id}", s.handleGame)
 	s.mux.HandleFunc("GET /g/{id}/board", s.handleBoard)
 	s.mux.HandleFunc("POST /g/{id}/move", s.handleMove)
+	s.mux.HandleFunc("GET /g/{id}/ws", s.handleWS)
 	s.mux.Handle("GET /static/", cacheForever(http.FileServerFS(staticFS)))
 	s.mux.HandleFunc("GET /error/{reason}", s.handleError)
 }
