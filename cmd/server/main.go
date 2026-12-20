@@ -1,13 +1,20 @@
 // Command server runs the tic-tac-toe HTTP server.
+//
+// Environment: ADDR (:8080), DB_PATH (data/ttt.db), COOKIE_SECURE (true|unset),
+// LOG_LEVEL (debug|info|warn|error, default info), LOG_FORMAT (text|json, default text).
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,7 +23,11 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger, err := newLogger(os.Stdout, os.Getenv("LOG_LEVEL"), os.Getenv("LOG_FORMAT"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "invalid logging configuration:", err)
+		os.Exit(1)
+	}
 	if err := run(logger); err != nil {
 		logger.Error("server stopped", "err", err)
 		os.Exit(1)
@@ -34,6 +45,19 @@ func run(logger *slog.Logger) error {
 		dbPath = "data/ttt.db"
 	}
 
+	cookieSecure := os.Getenv("COOKIE_SECURE") == "true"
+	logger.Info("starting",
+		"addr", addr,
+		"db", dbPath,
+		"cookie_secure", cookieSecure,
+		"cleanup_interval", server.DefaultCleanupInterval.String(),
+		"idle_timeout", server.DefaultIdleTimeout.String(),
+		"log_level", cmp.Or(strings.ToLower(os.Getenv("LOG_LEVEL")), "info"),
+		"log_format", cmp.Or(strings.ToLower(os.Getenv("LOG_FORMAT")), "text"),
+		"version", buildVersion(),
+		"go_version", runtime.Version(),
+	)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -44,7 +68,7 @@ func run(logger *slog.Logger) error {
 	defer func() { _ = st.Close() }()
 
 	app := server.New(logger, st, server.Options{
-		CookieSecure: os.Getenv("COOKIE_SECURE") == "true",
+		CookieSecure: cookieSecure,
 	})
 	defer app.Close()
 
@@ -72,5 +96,8 @@ func run(logger *slog.Logger) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	logger.Info("shutting down")
-	return srv.Shutdown(shutdownCtx)
+	err = srv.Shutdown(shutdownCtx)
+	app.Close() // waits for websocket handlers, so their disconnect lines come first
+	logger.Info("stopped")
+	return err
 }

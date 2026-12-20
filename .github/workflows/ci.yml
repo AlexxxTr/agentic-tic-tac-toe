@@ -72,4 +72,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: build image
-        run: docker build -t tic-tac-toe .
+        run: docker build --build-arg VERSION=${{ github.sha }} -t tic-tac-toe .
