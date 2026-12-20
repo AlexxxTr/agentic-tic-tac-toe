@@ -26,6 +26,14 @@ Playwright tests live in `e2e/` and start the server themselves
 make e2e   # or: cd e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
 
+The suite also contains visual QA specs:
+
+- `a11y.spec.ts` runs axe-core (`@axe-core/playwright`) on the landing page, every
+  game state and the error page, in light and dark; it fails on serious/critical violations.
+- `screenshots.spec.ts` writes full-page PNGs (`<state>-<theme>-<viewport>.png`, desktop
+  1100x900 and mobile 375x812) to `e2e/screenshots/`. Run just that with `make screenshots`.
+  CI uploads the folder as the `screenshots` artifact (kept 14 days) on every run.
+
 ## Storage
 
 Games and sessions are stored in SQLite (`modernc.org/sqlite`, pure Go, no cgo)
