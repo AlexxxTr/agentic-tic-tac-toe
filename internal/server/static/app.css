@@ -28,6 +28,7 @@
   --danger: #b91c1c;
   --danger-ink: #991b1b;
   --success-ink: #14532d;
+  --win-tint: 14%; /* share of success/danger mixed into winning cells (theme-neutral) */
   --border: #d9d2ec;
   --focus: #6d4aff;
   --shadow: 0 12px 32px -14px rgba(29, 27, 58, .28);
@@ -106,6 +107,8 @@
   --accent: #a78bfa;
   --accent-ink: #1a1530;
   --accent-shadow: #6d4aff;
+  --accent-strong: #d4c8ff;
+  --cell: #3a3169;
   --x: #ff7aa2;
   --o: #5eead4;
   --success: #4ade80;
@@ -371,6 +374,7 @@ code {
   display: grid;
   gap: var(--space-6);
   align-items: center;
+  padding-top: var(--space-5);
 }
 
 @media (min-width: 40rem) {
@@ -385,6 +389,10 @@ code {
 
 .accent {
   color: var(--accent);
+}
+
+.hero h1 .accent {
+  white-space: nowrap;
 }
 
 .lead {
@@ -409,31 +417,65 @@ code {
   transform: rotate(-3deg);
 }
 
-.mini-board span {
+/* All nine tiles are always there; only the glyphs pop in, in play order
+   (--i = move number: X, O, X, O, X). The winning diagonal lights up after
+   the last X lands. */
+.mini-board {
+  --step: 450ms;
+  --start: 300ms;
+  --win-at: calc(var(--start) + 4 * var(--step) + var(--dur) + 150ms);
+}
+
+.mini-board > span {
   aspect-ratio: 1;
   display: grid;
   place-items: center;
   font-size: 2.6rem;
-  font-weight: 800;
   line-height: 1;
   border-radius: var(--radius-sm);
   background: var(--surface);
 }
 
-.mini-board span[data-mark="X"] {
+.mini-board b {
+  font-weight: 800;
+  animation: pop var(--dur) var(--ease) both;
+  animation-delay: calc(var(--start) + var(--i, 0) * var(--step));
+}
+
+.mini-board b[data-mark="X"] {
   color: var(--x);
-  animation: pop var(--dur) var(--ease) both;
-  animation-delay: calc(var(--i, 0) * 160ms + 250ms);
 }
 
-.mini-board span[data-mark="O"] {
+.mini-board b[data-mark="O"] {
   color: var(--o);
-  animation: pop var(--dur) var(--ease) both;
-  animation-delay: calc(var(--i, 0) * 160ms + 250ms);
 }
 
-.mini-board span.win {
-  background: var(--success-bg);
+.mini-board > span.win {
+  animation: mini-win var(--dur) ease both;
+  animation-delay: var(--win-at);
+}
+
+.mini-board > span.win b {
+  animation: pop var(--dur) var(--ease) both, mini-cheer 600ms var(--ease) both;
+  animation-delay: calc(var(--start) + var(--i, 0) * var(--step)), var(--win-at);
+}
+
+@keyframes mini-win {
+  from {
+    background: var(--surface);
+  }
+  to {
+    background: color-mix(in srgb, var(--success) var(--win-tint), var(--surface));
+  }
+}
+
+@keyframes mini-cheer {
+  40% {
+    transform: scale(1.3);
+  }
+  to {
+    transform: scale(1);
+  }
 }
 
 .how {
@@ -553,6 +595,9 @@ code {
   margin: 0;
   color: var(--muted);
   font-size: var(--fs-sm);
+  font-weight: 400;
+  line-height: inherit;
+  letter-spacing: normal;
 }
 
 .game-id {
@@ -787,7 +832,7 @@ code {
   color: var(--muted);
   background: transparent;
   box-shadow: none;
-  border: 2px dashed var(--border);
+  border: 2px dashed color-mix(in srgb, var(--accent) 75%, transparent);
 }
 
 .status[data-state="won"] {
@@ -945,19 +990,13 @@ code {
 .cell.win {
   border-color: var(--success);
   box-shadow: 0 5px 0 var(--success);
-}
-
-.cell.win[data-mark="X"] {
-  background: color-mix(in srgb, var(--x) 16%, var(--surface));
-}
-
-.cell.win[data-mark="O"] {
-  background: color-mix(in srgb, var(--o) 16%, var(--surface));
+  background: color-mix(in srgb, var(--success) var(--win-tint), var(--surface));
 }
 
 .game[data-state="lost"] .cell.win {
   border-color: var(--danger);
   box-shadow: 0 5px 0 var(--danger);
+  background: color-mix(in srgb, var(--danger) var(--win-tint), var(--surface));
 }
 
 .cell.win {
@@ -1122,7 +1161,7 @@ code {
 
 /* A note, not a button: tinted, small, no solid fill. */
 .rematch-status.offer {
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-2);
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));
   color: var(--accent-strong);
 }
@@ -1370,6 +1409,7 @@ code {
   *,
   *::before,
   *::after {
+    animation-delay: 0s !important;
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
