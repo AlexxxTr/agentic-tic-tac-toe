@@ -105,3 +105,45 @@ test('rematch swaps roles live, without reloading', async ({ browser }) => {
 
   await Promise.all([xCtx.close(), oCtx.close()]);
 });
+
+test('X cannot move until O has joined', async ({ browser }) => {
+  const xCtx = await browser.newContext();
+  const oCtx = await browser.newContext();
+  const x = await xCtx.newPage();
+  const o = await oCtx.newPage();
+
+  await x.goto('/');
+  await x.locator('#new-game').click();
+  await expect(x).toHaveURL(/\/g\/[a-z0-9]{6}$/);
+  const gameURL = x.url();
+
+  // Waiting: status says so and no cell is playable.
+  await expect(status(x)).toHaveText('Waiting for opponent to join');
+  await expect(x.locator('#board .cell')).toHaveCount(9);
+  await expect(x.locator('#board .cell:not([disabled])')).toHaveCount(0);
+  await expect(x.locator('#board .player-you .player-sub')).not.toHaveText('Playing X');
+
+  // A forced POST is rejected server-side and nothing is placed.
+  const res = await x.request.post(`${gameURL}/move`, {
+    form: { cell: '4' },
+    headers: { 'HX-Request': 'true' },
+  });
+  expect(res.status()).toBe(200);
+  expect(await res.text()).toContain('Wait for your opponent to join');
+  await expect(x.locator('#board .cell:not(:empty)')).toHaveCount(0);
+
+  // O joins: X's cells unlock live, without reloading.
+  let reloads = 0;
+  x.on('framenavigated', () => reloads++);
+  await o.goto(gameURL);
+  await expect(status(x)).toHaveText('Your turn');
+  await expect(x.locator('#board .cell:not([disabled])')).toHaveCount(9);
+  await expect(status(o)).toHaveText("Opponent's turn");
+  await expect(x.locator('#board .cell:not(:empty)')).toHaveCount(0);
+
+  await cell(x, 4).click();
+  await expect(cell(o, 4)).toHaveText('X');
+  expect(reloads).toBe(0);
+
+  await Promise.all([xCtx.close(), oCtx.close()]);
+});

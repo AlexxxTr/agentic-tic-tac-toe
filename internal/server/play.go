@@ -45,7 +45,7 @@ type cellView struct {
 
 // Board states, as rendered in data-state attributes.
 const (
-	stateWaiting   = "waiting" // no opponent yet and nothing to play
+	stateWaiting   = "waiting" // no opponent yet: nobody can move
 	stateYourTurn  = "your-turn"
 	stateTheirTurn = "their-turn"
 	stateWon       = "won"
@@ -76,7 +76,7 @@ func newBoardView(g store.Game, role, shareURL string) (boardView, error) {
 		ShareURL:       shareURL,
 		ShareHost:      shareURL,
 		OpponentJoined: opponent != "",
-		CanMove:        status == game.InProgress && g.Turn == role,
+		CanMove:        status == game.InProgress && g.Turn == role && opponent != "",
 	}
 	if i := strings.Index(shareURL, "/g/"); i >= 0 {
 		v.ShareHost, v.SharePath = shareURL[:i], shareURL[i:]
@@ -122,10 +122,8 @@ func (v boardView) subtitles() (you, opp string) {
 		return "Lost", "Winner"
 	case v.State == stateDraw:
 		return "Draw", "Draw"
-	case !v.OpponentJoined && v.State == stateYourTurn:
-		return "Playing " + v.YourMark, "Not joined yet"
 	case !v.OpponentJoined:
-		return "Ready", "Not joined yet"
+		return "Waiting", "Not joined yet"
 	case v.State == stateYourTurn:
 		return "Playing " + v.YourMark, "Waiting for you"
 	}
@@ -142,6 +140,10 @@ func markOf(role string) game.Mark {
 	return game.Empty
 }
 
+// errOpponentAbsent is returned for a move made before the O seat is taken.
+// The rule lives here, not in the engine: only the server knows about seats.
+var errOpponentAbsent = errors.New("opponent has not joined")
+
 // applyMove validates role's move on cell against the stored game and
 // persists it, retrying once if a concurrent update won the race. It returns
 // the latest known game state, also on error (game rule errors are game.Err*).
@@ -150,6 +152,9 @@ func (s *Server) applyMove(ctx context.Context, gameID, role string, cell int, n
 		g, err := s.store.GetGame(ctx, gameID)
 		if err != nil {
 			return store.Game{}, err
+		}
+		if g.OSession == "" {
+			return g, errOpponentAbsent
 		}
 		board, err := game.ParseBoard(g.Board)
 		if err != nil {
@@ -180,6 +185,7 @@ var moveErrors = []struct {
 	err error
 	msg string
 }{
+	{errOpponentAbsent, "Wait for your opponent to join"},
 	{game.ErrNotYourTurn, "Not your turn"},
 	{game.ErrCellOccupied, "That cell is already taken"},
 	{game.ErrCellOutOfRange, "Invalid cell"},

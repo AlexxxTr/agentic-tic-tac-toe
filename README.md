@@ -57,7 +57,8 @@ by `internal/store`; schema migrations are embedded and applied on startup.
   `/error/full`. A browser already playing another ongoing game is sent to
   `/error/other-game`; unknown IDs go to `/error/not-found`.
 - `POST /g/{id}/move` (form field `cell` 0-8) — play a move; the server
-  validates it. HTMX requests get the updated board fragment (rule errors are
+  validates it. X cannot move until O has joined ("Wait for your opponent to
+  join"). HTMX requests get the updated board fragment (rule errors are
   shown inline); plain form posts are redirected back to the game page.
   Callers without a session for this game get 403.
 - `GET /g/{id}/board` — the board fragment for a player of this game.
