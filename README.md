@@ -46,6 +46,30 @@ by `internal/store`; schema migrations are embedded and applied on startup.
 | `ADDR`          | `:8080`       | listen address                                  |
 | `DB_PATH`       | `data/ttt.db` | SQLite file (image: `/data/ttt.db`, a volume)   |
 | `COOKIE_SECURE` | unset         | `true` marks the session cookie `Secure` (HTTPS) |
+| `LOG_LEVEL`     | `info`        | `debug`, `info`, `warn` or `error` (any case); invalid value = startup error |
+| `LOG_FORMAT`    | `text`        | `text` or `json` (one JSON object per line); invalid value = startup error |
+
+Build-time: `docker build --build-arg VERSION=<value> .` sets the version
+logged at startup (CI passes the commit SHA). Without it the version comes from
+the Go build info (VCS revision, `-dirty` if modified), else `dev`.
+
+### Logging
+
+Every line is a slog record. Keys are snake_case. Event lines:
+
+- `starting` / `listening` / `shutting down` / `stopped`: startup config (addr, db, cookie_secure, cleanup_interval, idle_timeout, log_level, log_format, version, go_version).
+- `http request` (one per request): method, path (never the query string), status, bytes, duration_ms, request_id. 5xx = ERROR, `/static/` = DEBUG, others INFO. The `X-Request-ID` response header carries the same id as the log lines of that request.
+- `panic` (ERROR, with request_id, method, path, panic value and stack); the client gets a plain 500.
+- `game created`, `player joined`, `game finished`, `rematch requested`, `rematch accepted`, `session created`.
+- `join rejected` (WARN, reason `full` | `other_game`), `game not found` (INFO), `move rejected` (WARN, reason `not_your_turn` | `cell_occupied` | `cell_out_of_range` | `invalid_cell` | `game_over` | `opponent_absent` | `version_conflict`), `rematch rejected` (WARN, reason `unavailable` | `version_conflict`), `access denied` (WARN, reason `not_in_game`, path).
+- `stale session` (INFO): a request carried a `ttt_session` cookie that is unknown or expired.
+- `ws connected` / `ws disconnected` (duration_ms, reason: `client closed` | `server shutdown` | `game deleted` | `client dropped` | `error: ...`) / `ws client dropped` (WARN, a slow client was cut off).
+- `move` (DEBUG only; `LOG_LEVEL=debug`): game_id, session, role, cell, board, status.
+- `cleanup`: games, sessions, game_ids.
+
+Session rule: the session cookie is a bearer credential and is never logged.
+Every session-valued key holds `sha256(session)[:12 hex]` (a tag). Cookies,
+query strings and form bodies are never logged (except the move cell).
 
 ## Routes
 

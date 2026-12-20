@@ -67,6 +67,12 @@ func parseTemplates(files ...string) *template.Template {
 	return template.Must(template.New("").Funcs(templateFuncs).ParseFS(templateFS, files...))
 }
 
+// Effective defaults for Options (also logged at startup).
+const (
+	DefaultCleanupInterval = time.Minute
+	DefaultIdleTimeout     = sessionTTL
+)
+
 // Options configures a Server. Zero values are valid.
 type Options struct {
 	// Now returns the current time; defaults to time.Now.
@@ -83,14 +89,15 @@ type Options struct {
 
 // Server is the root HTTP handler.
 type Server struct {
-	logger *slog.Logger
-	store  *store.Store
-	opts   Options
-	mux    *http.ServeMux
-	pages  map[string]*template.Template
-	hub    *hub
-	stop   context.CancelFunc // stops the cleanup goroutine
-	bg     sync.WaitGroup
+	logger  *slog.Logger
+	store   *store.Store
+	opts    Options
+	mux     *http.ServeMux
+	handler http.Handler // mux wrapped in the middleware chain
+	pages   map[string]*template.Template
+	hub     *hub
+	stop    context.CancelFunc // stops the cleanup goroutine
+	bg      sync.WaitGroup
 }
 
 // New builds a Server with all routes registered.
@@ -99,10 +106,10 @@ func New(logger *slog.Logger, st *store.Store, opts Options) *Server {
 		opts.Now = time.Now
 	}
 	if opts.CleanupInterval == 0 {
-		opts.CleanupInterval = time.Minute
+		opts.CleanupInterval = DefaultCleanupInterval
 	}
 	if opts.IdleTimeout == 0 {
-		opts.IdleTimeout = sessionTTL
+		opts.IdleTimeout = DefaultIdleTimeout
 	}
 	s := &Server{
 		logger: logger,
@@ -116,6 +123,7 @@ func New(logger *slog.Logger, st *store.Store, opts Options) *Server {
 	s.pages["error"] = parseTemplates("templates/base.html", "templates/error.html")
 	s.pages["landing"] = parseTemplates("templates/base.html", "templates/landing.html")
 	s.routes()
+	s.handler = s.middleware(s.mux)
 	if opts.CleanupInterval >= 0 {
 		var ctx context.Context
 		ctx, s.stop = context.WithCancel(context.Background())
@@ -140,7 +148,7 @@ func (s *Server) routes() {
 
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mux.ServeHTTP(w, r)
+	s.handler.ServeHTTP(w, r)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -148,20 +156,20 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
 }
 
-func (s *Server) render(w http.ResponseWriter, status int, page string, data any) {
+func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, page string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := s.pages[page].ExecuteTemplate(w, "base", data); err != nil {
-		s.logger.Error("render", "page", page, "err", err)
+		s.log(r.Context()).Error("render", "page", page, "err", err)
 	}
 }
 
 // renderBoard writes the board fragment alone (HTMX swaps it into #board).
-func (s *Server) renderBoard(w http.ResponseWriter, v boardView) {
+func (s *Server) renderBoard(w http.ResponseWriter, r *http.Request, v boardView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := s.pages["game"].ExecuteTemplate(w, "board", v); err != nil {
-		s.logger.Error("render board", "err", err)
+		s.log(r.Context()).Error("render board", "err", err)
 	}
 }
 
@@ -172,8 +180,8 @@ func cacheForever(h http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) internalError(w http.ResponseWriter, msg string, err error) {
-	s.logger.Error(msg, "err", err)
+func (s *Server) internalError(w http.ResponseWriter, r *http.Request, msg string, err error) {
+	s.log(r.Context()).Error(msg, "err", err)
 	http.Error(w, "internal server error", http.StatusInternalServerError)
 }
 

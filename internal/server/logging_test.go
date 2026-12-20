@@ -115,12 +115,7 @@ func TestLoggingFullFlow(t *testing.T) {
 		"x_session": oTag, "o_session": xTag, // seats swapped
 	})
 
-	logs := e.logs.String()
-	for _, raw := range []string{xRaw, oRaw} {
-		if strings.Contains(logs, raw) {
-			t.Fatalf("raw session id leaked into logs:\n%s", logs)
-		}
-	}
+	wantNoSessionLeak(t, e.logs.String(), xRaw, oRaw)
 }
 
 func TestLoggingDraw(t *testing.T) {

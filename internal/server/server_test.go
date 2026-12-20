@@ -75,7 +75,8 @@ func newEnvOpts(t *testing.T, opts Options) *env {
 	clk := &clock{t: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
 	opts.Now = clk.Now
 	logs := &syncBuffer{}
-	srv := New(slog.New(slog.NewJSONHandler(logs, nil)), st, opts)
+	// Debug level: the "move" event is Debug and must be captured too.
+	srv := New(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})), st, opts)
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Close) // runs first: stops cleanup job, drops websockets

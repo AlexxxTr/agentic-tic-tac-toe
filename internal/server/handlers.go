@@ -27,6 +27,8 @@ func (s *Server) currentSession(r *http.Request, now time.Time) (store.Session, 
 	}
 	sess, err := s.store.GetSession(r.Context(), c.Value, now)
 	if errors.Is(err, store.ErrNotFound) {
+		// Unknown or expired: the cookie is stale (logged once per request).
+		s.log(r.Context()).Info("stale session", "session", sessionTag(c.Value))
 		return store.Session{}, false, nil
 	}
 	if err != nil {
@@ -77,6 +79,7 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request, gameID string, no
 		return "", "", err
 	}
 	s.setCookie(w, sid)
+	s.logSessionCreated(r.Context(), sid, gameID, role, now.Add(sessionTTL))
 	return sid, role, nil
 }
 
@@ -116,14 +119,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	now := s.opts.Now()
 	id, live, err := s.activeGame(w, r, now)
 	if err != nil {
-		s.internalError(w, "active game", err)
+		s.internalError(w, r, "active game", err)
 		return
 	}
 	if live {
 		redirect(w, r, "/g/"+id)
 		return
 	}
-	s.render(w, http.StatusOK, "landing", landingPage{Title: "Play tic-tac-toe"})
+	s.render(w, r, http.StatusOK, "landing", landingPage{Title: "Play tic-tac-toe"})
 }
 
 // handleNew starts a game with the visitor as X, unless their session already
@@ -132,7 +135,7 @@ func (s *Server) handleNew(w http.ResponseWriter, r *http.Request) {
 	now := s.opts.Now()
 	id, live, err := s.activeGame(w, r, now)
 	if err != nil {
-		s.internalError(w, "active game", err)
+		s.internalError(w, r, "active game", err)
 		return
 	}
 	if live {
@@ -141,16 +144,16 @@ func (s *Server) handleNew(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err = s.createGame(r.Context(), now)
 	if err != nil {
-		s.internalError(w, "create game", err)
+		s.internalError(w, r, "create game", err)
 		return
 	}
 	sid, role, err := s.claim(w, r, id, now)
 	if err != nil {
-		s.internalError(w, "claim seat", err)
+		s.internalError(w, r, "claim seat", err)
 		return
 	}
-	s.logger.Info("game created", "game_id", id, "session", sessionTag(sid), "role", role)
-	s.logJoined(id, sid, role)
+	s.log(r.Context()).Info("game created", "game_id", id, "session", sessionTag(sid), "role", role)
+	s.logJoined(r.Context(), id, sid, role)
 	redirect(w, r, "/g/"+id)
 }
 
@@ -170,29 +173,31 @@ func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
 	now := s.opts.Now()
 	id := r.PathValue("id")
 	if !ids.ValidGameID(id) {
+		s.log(r.Context()).Info("game not found", "game_id", id)
 		redirect(w, r, "/error/not-found")
 		return
 	}
 	g, err := s.store.GetGame(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
+		s.log(r.Context()).Info("game not found", "game_id", id)
 		redirect(w, r, "/error/not-found")
 		return
 	}
 	if err != nil {
-		s.internalError(w, "get game", err)
+		s.internalError(w, r, "get game", err)
 		return
 	}
 
 	sess, ok, err := s.currentSession(r, now)
 	if err != nil {
-		s.internalError(w, "get session", err)
+		s.internalError(w, r, "get session", err)
 		return
 	}
 	var role string
 	switch {
 	case ok && sess.GameID == id:
 		if err := s.touch(w, r, sess.ID, now); err != nil {
-			s.internalError(w, "touch session", err)
+			s.internalError(w, r, "touch session", err)
 			return
 		}
 		role = sess.Role
@@ -202,10 +207,12 @@ func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
 			// A finished (or deleted) other game no longer binds the browser.
 			_, live, err := s.ongoing(r.Context(), sess.GameID)
 			if err != nil {
-				s.internalError(w, "get game", err)
+				s.internalError(w, r, "get game", err)
 				return
 			}
 			if live {
+				s.log(r.Context()).Warn("join rejected", "game_id", id, "session", sessionTag(sess.ID),
+					"reason", reasonOtherGame, "other_game_id", sess.GameID)
 				redirect(w, r, "/error/other-game")
 				return
 			}
@@ -213,29 +220,34 @@ func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
 		var sid string
 		sid, role, err = s.claim(w, r, id, now)
 		if errors.Is(err, store.ErrGameFull) {
+			attrs := []any{"game_id", id, "reason", reasonFull}
+			if ok {
+				attrs = append(attrs, "session", sessionTag(sess.ID))
+			}
+			s.log(r.Context()).Warn("join rejected", attrs...)
 			redirect(w, r, "/error/full")
 			return
 		}
 		if err != nil {
-			s.internalError(w, "claim seat", err)
+			s.internalError(w, r, "claim seat", err)
 			return
 		}
-		s.logJoined(id, sid, role)
+		s.logJoined(r.Context(), id, sid, role)
 		// Tell the opponent already on the page that someone joined.
 		s.broadcast(r.Context(), id)
 		// Reload so the page reflects our own seat claim.
 		if g, err = s.store.GetGame(r.Context(), id); err != nil {
-			s.internalError(w, "get game", err)
+			s.internalError(w, r, "get game", err)
 			return
 		}
 	}
 
 	board, err := newBoardView(g, role, shareURL(r, id))
 	if err != nil {
-		s.internalError(w, "board view", err)
+		s.internalError(w, r, "board view", err)
 		return
 	}
-	s.render(w, http.StatusOK, "game", gamePage{
+	s.render(w, r, http.StatusOK, "game", gamePage{
 		Title:  "Game " + id,
 		GameID: id,
 		Role:   role,
@@ -268,7 +280,7 @@ var errorMessages = map[string]string{
 func (s *Server) handleError(w http.ResponseWriter, r *http.Request) {
 	msg, ok := errorMessages[r.PathValue("reason")]
 	if !ok {
-		s.render(w, http.StatusNotFound, "error", errorPage{Title: "Not found", Icon: "unknown", Message: "Page not found."})
+		s.render(w, r, http.StatusNotFound, "error", errorPage{Title: "Not found", Icon: "unknown", Message: "Page not found."})
 		return
 	}
 	ep := errorPage{Title: "Oops", Icon: r.PathValue("reason"), Message: msg}
@@ -277,5 +289,5 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request) {
 			ep.CurrentGame = sess.GameID
 		}
 	}
-	s.render(w, http.StatusOK, "error", ep)
+	s.render(w, r, http.StatusOK, "error", ep)
 }

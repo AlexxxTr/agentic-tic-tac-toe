@@ -181,16 +181,19 @@ func (s *Server) applyMove(ctx context.Context, gameID, role string, cell int, n
 	}
 }
 
+// moveErrors maps rule errors to the player-facing message and the stable
+// reason logged for a rejected move.
 var moveErrors = []struct {
-	err error
-	msg string
+	err    error
+	msg    string
+	reason string
 }{
-	{errOpponentAbsent, "Wait for your opponent to join"},
-	{game.ErrNotYourTurn, "Not your turn"},
-	{game.ErrCellOccupied, "That cell is already taken"},
-	{game.ErrCellOutOfRange, "Invalid cell"},
-	{game.ErrGameOver, "The game is over"},
-	{store.ErrVersionConflict, "The game changed, please try again"},
+	{errOpponentAbsent, "Wait for your opponent to join", reasonOpponentAbsent},
+	{game.ErrNotYourTurn, "Not your turn", reasonNotYourTurn},
+	{game.ErrCellOccupied, "That cell is already taken", reasonCellOccupied},
+	{game.ErrCellOutOfRange, "Invalid cell", reasonCellOutOfRange},
+	{game.ErrGameOver, "The game is over", reasonGameOver},
+	{store.ErrVersionConflict, "The game changed, please try again", reasonVersionConflict},
 }
 
 // moveErrorMessage returns a player-facing message, or "" for unexpected errors.
@@ -210,10 +213,15 @@ func isHX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }
 func (s *Server) gameSession(w http.ResponseWriter, r *http.Request, id string, now time.Time) (store.Session, bool) {
 	sess, ok, err := s.currentSession(r, now)
 	if err != nil {
-		s.internalError(w, "get session", err)
+		s.internalError(w, r, "get session", err)
 		return store.Session{}, false
 	}
 	if !ok || sess.GameID != id {
+		attrs := []any{"game_id", id, "path", r.URL.Path, "reason", reasonNotInGame}
+		if ok {
+			attrs = append(attrs, "session", sessionTag(sess.ID))
+		}
+		s.log(r.Context()).Warn("access denied", attrs...)
 		if isHX(r) {
 			w.Header().Set("HX-Redirect", "/")
 		}
@@ -221,7 +229,7 @@ func (s *Server) gameSession(w http.ResponseWriter, r *http.Request, id string, 
 		return store.Session{}, false
 	}
 	if err := s.touch(w, r, sess.ID, now); err != nil {
-		s.internalError(w, "touch session", err)
+		s.internalError(w, r, "touch session", err)
 		return store.Session{}, false
 	}
 	return sess, true
@@ -235,20 +243,28 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cell, err := strconv.Atoi(r.FormValue("cell"))
-	if err != nil {
+	badCell := err != nil
+	if badCell {
 		cell = -1 // reported as an invalid cell
 	}
 	g, err := s.applyMove(r.Context(), id, sess.Role, cell, now)
 	var msg string
 	if err != nil {
 		if msg = moveErrorMessage(err); msg == "" {
-			s.internalError(w, "apply move", err)
+			s.internalError(w, r, "apply move", err)
 			return
 		}
+		reason := moveReason(err)
+		if badCell && errors.Is(err, game.ErrCellOutOfRange) {
+			reason = reasonInvalidCell // the form value was not a number
+		}
+		s.logMoveRejected(r.Context(), id, sess, cell, reason)
 	}
 	if err == nil {
+		s.log(r.Context()).Debug("move", "game_id", id, "session", sessionTag(sess.ID), "role", sess.Role,
+			"cell", cell, "board", g.Board, "status", g.Status)
 		if g.Status != inProgress {
-			s.logFinished(sess, g)
+			s.logFinished(r.Context(), sess, g)
 		}
 		s.broadcast(r.Context(), id)
 	}
@@ -268,7 +284,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	g, err := s.store.GetGame(r.Context(), id)
 	if err != nil {
-		s.internalError(w, "get game", err)
+		s.internalError(w, r, "get game", err)
 		return
 	}
 	s.writeBoard(w, r, g, sess.Role, "")
@@ -277,11 +293,11 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeBoard(w http.ResponseWriter, r *http.Request, g store.Game, role, msg string) {
 	v, err := newBoardView(g, role, shareURL(r, g.ID))
 	if err != nil {
-		s.internalError(w, "board view", fmt.Errorf("game %s: %w", g.ID, err))
+		s.internalError(w, r, "board view", fmt.Errorf("game %s: %w", g.ID, err))
 		return
 	}
 	v.Error = msg
-	s.renderBoard(w, v)
+	s.renderBoard(w, r, v)
 }
 
 func (s *Server) handleRematch(w http.ResponseWriter, r *http.Request) {
@@ -298,10 +314,12 @@ func (s *Server) handleRematch(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrRematchUnavailable):
 		msg = "Rematch is not available"
+		s.logRematchRejected(r.Context(), id, sess, rematchReason(err))
 	case errors.Is(err, store.ErrVersionConflict):
 		msg = "The game changed, please try again"
+		s.logRematchRejected(r.Context(), id, sess, rematchReason(err))
 	case err != nil:
-		s.internalError(w, "rematch", err)
+		s.internalError(w, r, "rematch", err)
 		return
 	default:
 		s.logRematch(r.Context(), id, sess, res)
@@ -313,7 +331,7 @@ func (s *Server) handleRematch(w http.ResponseWriter, r *http.Request) {
 	}
 	g, err := s.store.GetGame(r.Context(), id)
 	if err != nil {
-		s.internalError(w, "get game", err)
+		s.internalError(w, r, "get game", err)
 		return
 	}
 	// Our seat may just have changed: resolve it from the game, not the session.

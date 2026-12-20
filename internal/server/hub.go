@@ -26,9 +26,27 @@ type client struct {
 	send    chan []byte
 	done    chan struct{} // closed when the client is removed from the hub
 	once    sync.Once
+	mu      sync.Mutex
+	why     string // reason the connection ended; set by the first close
 }
 
-func (c *client) close() { c.once.Do(func() { close(c.done) }) }
+// close ends the connection; the first call records why (for the log).
+func (c *client) close(why string) {
+	c.once.Do(func() {
+		c.mu.Lock()
+		c.why = why
+		c.mu.Unlock()
+		close(c.done)
+	})
+}
+
+// reason returns why the connection ended, or "client closed" if no close
+// reason was recorded (the peer went away).
+func (c *client) reason() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return cmp.Or(c.why, "client closed")
+}
 
 // hub tracks the live connections of every game (single process, in memory).
 type hub struct {
@@ -63,14 +81,15 @@ func (h *hub) unregister(gameID string, c *client) {
 		delete(h.games, gameID)
 	}
 	h.mu.Unlock()
-	c.close()
+	c.close("")
 	h.handler.Done()
 }
 
 // broadcast queues render(session) for every connection of gameID. It never
 // blocks: a connection whose queue is full is dropped (the client reconnects
-// and is resynced on connect). render is called under the hub lock.
-func (h *hub) broadcast(gameID string, render func(c *client) ([]byte, error)) {
+// and is resynced on connect); the dropped connections are returned. render
+// is called under the hub lock.
+func (h *hub) broadcast(gameID string, render func(c *client) ([]byte, error)) (dropped []*client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.games[gameID] {
@@ -81,9 +100,11 @@ func (h *hub) broadcast(gameID string, render func(c *client) ([]byte, error)) {
 		select {
 		case c.send <- msg:
 		default:
-			c.close()
+			c.close("client dropped")
+			dropped = append(dropped, c)
 		}
 	}
+	return dropped
 }
 
 // dropGames disconnects every connection of the given (deleted) games.
@@ -92,7 +113,7 @@ func (h *hub) dropGames(gameIDs []string) {
 	defer h.mu.Unlock()
 	for _, id := range gameIDs {
 		for c := range h.games[id] {
-			c.close()
+			c.close("game deleted")
 		}
 	}
 }
@@ -104,7 +125,7 @@ func (h *hub) close() {
 	h.closed = true
 	for _, cs := range h.games {
 		for c := range cs {
-			c.close()
+			c.close("server shutdown")
 		}
 	}
 	h.mu.Unlock()
@@ -147,7 +168,7 @@ func (s *Server) cleanup(ctx context.Context) {
 	}
 	s.hub.dropGames(gameIDs)
 	if len(gameIDs) > 0 || sessions > 0 {
-		s.logger.Info("cleanup", "games", len(gameIDs), "sessions", sessions)
+		s.logger.Info("cleanup", "games", len(gameIDs), "sessions", sessions, "game_ids", gameIDs)
 	}
 }
 
@@ -170,12 +191,12 @@ func (s *Server) renderOOB(g store.Game, role, shareURL string) ([]byte, error) 
 func (s *Server) broadcast(ctx context.Context, gameID string) {
 	g, err := s.store.GetGame(ctx, gameID)
 	if err != nil {
-		s.logger.Error("broadcast: get game", "game_id", gameID, "err", err)
+		s.log(ctx).Error("broadcast: get game", "game_id", gameID, "err", err)
 		return
 	}
 	type key struct{ role, share string }
 	cache := map[key][]byte{}
-	s.hub.broadcast(gameID, func(c *client) ([]byte, error) {
+	dropped := s.hub.broadcast(gameID, func(c *client) ([]byte, error) {
 		role := roleOf(g, c.session)
 		if role == "" {
 			return nil, store.ErrNotFound // no longer seated here
@@ -186,12 +207,16 @@ func (s *Server) broadcast(ctx context.Context, gameID string) {
 		}
 		b, err := s.renderOOB(g, role, c.share)
 		if err != nil {
-			s.logger.Error("broadcast: render", "game_id", gameID, "err", err)
+			s.log(ctx).Error("broadcast: render", "game_id", gameID, "err", err)
 			return nil, err
 		}
 		cache[k] = b
 		return b, nil
 	})
+	for _, c := range dropped {
+		s.log(ctx).Warn("ws client dropped", "game_id", gameID, "session", sessionTag(c.session),
+			"role", roleOf(g, c.session))
+	}
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -213,24 +238,37 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	ctx := conn.CloseRead(r.Context()) // cancelled when the peer goes away
+	log := s.log(r.Context())
+	start := time.Now()
 
 	// Resync right away: anything that happened since the page was rendered
 	// (or while the client was reconnecting) is delivered now.
-	if g, err := s.store.GetGame(ctx, id); err == nil {
-		if msg, err := s.renderOOB(g, cmp.Or(roleOf(g, sess.ID), sess.Role), c.share); err == nil {
+	role := sess.Role
+	g, err := s.store.GetGame(ctx, id)
+	if err == nil {
+		role = cmp.Or(roleOf(g, sess.ID), sess.Role)
+	}
+	log.Info("ws connected", "game_id", id, "session", sessionTag(sess.ID), "role", role)
+	if err == nil {
+		if msg, err := s.renderOOB(g, role, c.share); err == nil {
 			select {
 			case c.send <- msg:
 			default:
 			}
 		}
 	}
+	defer func() {
+		log.Info("ws disconnected", "game_id", id, "session", sessionTag(sess.ID), "role", role,
+			"duration_ms", time.Since(start).Milliseconds(), "reason", c.reason())
+	}()
 
 	ping := time.NewTicker(wsPingEvery)
 	defer ping.Stop()
 	for {
 		select {
 		case msg := <-c.send:
-			if !s.write(ctx, conn, websocket.MessageText, msg) {
+			if err := s.write(ctx, conn, websocket.MessageText, msg); err != nil {
+				c.close("error: " + err.Error())
 				return
 			}
 		case <-ping.C:
@@ -238,6 +276,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			err := conn.Ping(pctx)
 			cancel()
 			if err != nil {
+				c.close("error: " + err.Error())
 				return
 			}
 		case <-c.done:
@@ -249,10 +288,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) write(ctx context.Context, conn *websocket.Conn, typ websocket.MessageType, msg []byte) bool {
+func (s *Server) write(ctx context.Context, conn *websocket.Conn, typ websocket.MessageType, msg []byte) error {
 	wctx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
 	defer cancel()
-	return conn.Write(wctx, typ, msg) == nil
+	return conn.Write(wctx, typ, msg)
 }
 
 // roleOf returns the seat the session currently holds in g ("" if none).
