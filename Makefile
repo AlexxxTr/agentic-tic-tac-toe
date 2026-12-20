@@ -1,4 +1,4 @@
-.PHONY: run test lint fmt docker e2e
+.PHONY: run test lint fmt docker e2e screenshots
 
 run:
 	go run ./cmd/server
@@ -18,3 +18,7 @@ docker:
 
 e2e:
 	cd e2e && npm ci && npx playwright install chromium && npx playwright test
+
+# Only the screenshots spec; PNGs land in e2e/screenshots/.
+screenshots:
+	cd e2e && npm ci && npx playwright install chromium && npx playwright test screenshots
