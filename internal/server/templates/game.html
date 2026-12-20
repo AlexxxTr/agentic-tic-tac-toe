@@ -4,7 +4,7 @@
 {{end}}
 {{define "content"}}
 <div class="game-bar">
-<p class="game-meta">Game <strong id="game-id" class="game-id">{{.GameID}}</strong></p>
+<h1 class="game-meta">Game <strong id="game-id" class="game-id">{{.GameID}}</strong></h1>
 <p id="connection" class="connection" role="status" aria-live="polite"></p>
 </div>
 <div id="live" hx-ext="ws" ws-connect="/g/{{.GameID}}/ws">

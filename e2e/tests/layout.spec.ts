@@ -60,12 +60,52 @@ for (const [name, size] of Object.entries(viewports)) {
         await o.locator('#rematch').click();
         await expect(x.locator('#rematch-status')).toHaveText('Opponent wants a rematch');
         await same('rematch offered');
+        // Fit rule: no page scroll.
+        expect(await x.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(size.height);
 
         // X accepts: fresh game (seats swapped), still the same spot.
         await x.locator('#rematch').click();
         await expect(cell(x, 4)).toBeEmpty();
         await expect(x.locator('.result')).toHaveCount(0);
         await same('after rematch');
+      } finally {
+        await Promise.all([xCtx.close(), oCtx.close()]);
+      }
+    });
+
+    test('board does not move when the Reconnecting indicator shows', async ({ browser }) => {
+      const xCtx = await browser.newContext({ viewport: size });
+      const oCtx = await browser.newContext({ viewport: size });
+      const x = await xCtx.newPage();
+      const o = await oCtx.newPage();
+      try {
+        await x.goto('/');
+        await x.locator('#new-game').click();
+        await expect(x.locator('.share-panel')).toBeVisible();
+        const ref = await boardBox(x);
+        const same = async (label: string) => {
+          const b = await boardBox(x);
+          expect(Math.abs(b.x - ref.x), `${label}: x`).toBeLessThanOrEqual(0.5);
+          expect(Math.abs(b.y - ref.y), `${label}: y`).toBeLessThanOrEqual(0.5);
+        };
+        // Same trigger the app reacts to when the socket drops.
+        const drop = () => x.evaluate(() => document.body.dispatchEvent(new CustomEvent('htmx:wsClose')));
+        const restore = () => x.evaluate(() => document.body.dispatchEvent(new CustomEvent('htmx:wsOpen')));
+
+        await drop();
+        await expect(x.locator('#connection')).toHaveText('Reconnecting…');
+        await same('reconnecting (waiting)');
+        await restore();
+        await expect(x.locator('#connection')).toBeEmpty();
+        await same('reconnected (waiting)');
+
+        // Also with the opponent joined (no invite panel).
+        await o.goto(x.url());
+        await expect(x.locator('.share-panel')).toHaveCount(0);
+        await same('after O joined');
+        await drop();
+        await expect(x.locator('#connection')).toHaveText('Reconnecting…');
+        await same('reconnecting (in play)');
       } finally {
         await Promise.all([xCtx.close(), oCtx.close()]);
       }
