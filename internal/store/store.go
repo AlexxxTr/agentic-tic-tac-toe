@@ -276,19 +276,30 @@ func (s *Store) UpdateGameState(ctx context.Context, id, board, turn, status str
 	return ErrVersionConflict
 }
 
+// RematchResult tells what a RequestRematch call changed.
+type RematchResult struct {
+	// Recorded is true when this call stored a new request. It is false when
+	// the role had already asked (a no-op).
+	Recorded bool
+	// Swapped is true when both seats had asked: the seats were swapped and
+	// the game was reset to the fresh state.
+	Swapped bool
+}
+
 // RequestRematch records that role wants a rematch. It is only allowed when
 // the game is not in progress and both seats are taken (else
 // ErrRematchUnavailable). Asking twice is a no-op. When both seats have
 // asked, the same transaction swaps the seats (and the sessions' roles),
 // resets the game to the given fresh state, clears the flags and bumps the
-// version; swapped is then true.
-func (s *Store) RequestRematch(ctx context.Context, gameID, role, board, turn, status string, now time.Time) (swapped bool, err error) {
+// version.
+func (s *Store) RequestRematch(ctx context.Context, gameID, role, board, turn, status string, now time.Time) (RematchResult, error) {
+	var res RematchResult
 	if role != "X" && role != "O" {
-		return false, ErrRematchUnavailable
+		return res, ErrRematchUnavailable
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("store: rematch: %w", err)
+		return res, fmt.Errorf("store: rematch: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -299,46 +310,46 @@ func (s *Store) RequestRematch(ctx context.Context, gameID, role, board, turn, s
 	err = tx.QueryRowContext(ctx, `SELECT status, x_session, o_session, x_rematch, o_rematch, version
 		FROM games WHERE id = ?`, gameID).Scan(&st, &xs, &osess, &xr, &or, &version)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, ErrNotFound
+		return res, ErrNotFound
 	}
 	if err != nil {
-		return false, fmt.Errorf("store: rematch: %w", err)
+		return res, fmt.Errorf("store: rematch: %w", err)
 	}
 	if st == statusInProgress || !xs.Valid || !osess.Valid {
-		return false, ErrRematchUnavailable
+		return res, ErrRematchUnavailable
 	}
-	if role == "X" {
-		xr = 1
-	} else {
-		or = 1
+	if role == "X" && xr == 0 {
+		xr, res.Recorded = 1, true
+	} else if role == "O" && or == 0 {
+		or, res.Recorded = 1, true
 	}
 
-	var res sql.Result
+	var sqlRes sql.Result
 	if xr == 1 && or == 1 {
-		swapped = true
-		res, err = tx.ExecContext(ctx, `UPDATE games SET x_session = o_session, o_session = x_session,
+		res.Swapped = true
+		sqlRes, err = tx.ExecContext(ctx, `UPDATE games SET x_session = o_session, o_session = x_session,
 			board = ?, turn = ?, status = ?, x_rematch = 0, o_rematch = 0, version = version + 1, updated_at = ?
 			WHERE id = ? AND version = ?`, board, turn, status, now.UnixMilli(), gameID, version)
 	} else {
-		res, err = tx.ExecContext(ctx, `UPDATE games SET x_rematch = ?, o_rematch = ?, updated_at = ?
+		sqlRes, err = tx.ExecContext(ctx, `UPDATE games SET x_rematch = ?, o_rematch = ?, updated_at = ?
 			WHERE id = ? AND version = ?`, xr, or, now.UnixMilli(), gameID, version)
 	}
 	if err != nil {
-		return false, fmt.Errorf("store: rematch: %w", err)
+		return res, fmt.Errorf("store: rematch: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return false, ErrVersionConflict
+	if n, _ := sqlRes.RowsAffected(); n == 0 {
+		return res, ErrVersionConflict
 	}
-	if swapped {
+	if res.Swapped {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET role = CASE role WHEN 'X' THEN 'O' ELSE 'X' END
 			WHERE game_id = ? AND id IN (?, ?)`, gameID, xs.String, osess.String); err != nil {
-			return false, fmt.Errorf("store: rematch: %w", err)
+			return res, fmt.Errorf("store: rematch: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("store: rematch: %w", err)
+		return res, fmt.Errorf("store: rematch: %w", err)
 	}
-	return swapped, nil
+	return res, nil
 }
 
 // DeleteExpired removes sessions that expired at now, then games not updated
