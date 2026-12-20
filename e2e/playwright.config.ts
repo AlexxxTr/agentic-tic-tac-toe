@@ -3,7 +3,8 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const port = 18080;
+// E2E_PORT lets sibling worktrees run e2e concurrently.
+const port = Number(process.env.E2E_PORT ?? 18080);
 const dbPath = join(mkdtempSync(join(tmpdir(), 'ttt-e2e-')), 'ttt.db');
 
 export default defineConfig({

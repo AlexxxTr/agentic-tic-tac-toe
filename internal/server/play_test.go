@@ -266,8 +266,9 @@ func TestMoveForbidden(t *testing.T) {
 
 func TestNonHXMoveRedirects(t *testing.T) {
 	e := newEnv(t)
-	x := e.client()
+	x, o := e.client(), e.client()
 	path := e.newGame(x)
+	e.wantRole(o, path, "O")
 	e.wantRedirect(e.do(x, http.MethodPost, path+"/move", "4", false).result, path)
 	// Rule errors also just redirect back for plain form posts.
 	e.wantRedirect(e.do(x, http.MethodPost, path+"/move", "5", false).result, path)
@@ -276,23 +277,40 @@ func TestNonHXMoveRedirects(t *testing.T) {
 	}
 }
 
-func TestXMovesBeforeOJoins(t *testing.T) {
+func TestXWaitsForOToJoin(t *testing.T) {
 	e := newEnv(t)
 	x, o := e.client(), e.client()
 	path := e.newGame(x)
-	wantStatus(t, e.board(x, path), "Your turn")
-	b := e.move(x, path, "4")
+	b := e.board(x, path)
 	wantStatus(t, b, "Waiting for opponent to join")
-	if !strings.Contains(b, "Waiting for opponent…") {
-		t.Fatal("fragment should say the opponent has not joined")
+	if canMove(b) || strings.Contains(b, "Playing X") {
+		t.Fatalf("X can play before O joined:\n%s", b)
 	}
 
-	page := e.wantRole(o, path, "O").body
-	wantStatus(t, page, "Your turn")
-	if cells(t, page) != "....X...." {
-		t.Fatal("O should see X's move")
+	// A forced move is rejected (HTMX and plain form) and changes nothing.
+	b = e.move(x, path, "4")
+	if !strings.Contains(b, "Wait for your opponent to join") || cells(t, b) != "........." {
+		t.Fatalf("early move not rejected:\n%s", b)
 	}
-	wantStatus(t, e.board(x, path), "Opponent&#39;s turn")
+	wantStatus(t, b, "Waiting for opponent to join")
+	e.wantRedirect(e.do(x, http.MethodPost, path+"/move", "4", false).result, path)
+	if v := e.version(path); v != 1 {
+		t.Fatalf("early moves changed the game (version %d)", v)
+	}
+
+	// Once O is in, X may move and O sees it.
+	page := e.wantRole(o, path, "O").body
+	wantStatus(t, page, "Opponent&#39;s turn")
+	xb := e.board(x, path)
+	wantStatus(t, xb, "Your turn")
+	if !canMove(xb) || strings.Contains(xb, "Wait for your opponent") {
+		t.Fatalf("X cannot move after O joined:\n%s", xb)
+	}
+	b = e.move(x, path, "4")
+	if strings.Contains(b, `role="alert"`) || cells(t, b) != "....X...." {
+		t.Fatalf("move after join failed:\n%s", b)
+	}
+	wantStatus(t, e.board(o, path), "Your turn")
 }
 
 func TestBoardFragmentAndStatic(t *testing.T) {

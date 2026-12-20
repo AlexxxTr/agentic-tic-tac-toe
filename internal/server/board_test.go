@@ -17,7 +17,7 @@ func TestBoardViewState(t *testing.T) {
 		state string
 		mark  string // opponent mark
 	}{
-		{"X alone at start", store.Game{Board: ".........", Turn: "X", Status: "in_progress", XSession: "x"}, "X", stateYourTurn, "O"},
+		{"X alone at start", store.Game{Board: ".........", Turn: "X", Status: "in_progress", XSession: "x"}, "X", stateWaiting, "O"},
 		{"X alone after move", store.Game{Board: "....X....", Turn: "O", Status: "in_progress", XSession: "x"}, "X", stateWaiting, "O"},
 		{"O to move", store.Game{Board: "....X....", Turn: "O", Status: "in_progress", XSession: "x", OSession: "o"}, "O", stateYourTurn, "X"},
 		{"X waits for O", store.Game{Board: "....X....", Turn: "O", Status: "in_progress", XSession: "x", OSession: "o"}, "X", stateTheirTurn, "O"},
@@ -61,7 +61,10 @@ func TestBoardFragmentLifecycle(t *testing.T) {
 		t.Error("game code must appear once (header chip), not again in the invite panel")
 	}
 	b := e.board(x, path)
-	wantState(t, b, "Your turn", "your-turn")
+	wantState(t, b, "Waiting for opponent to join", "waiting")
+	if canMove(b) {
+		t.Fatal("X can move before O joined")
+	}
 	if !strings.Contains(b, `class="share-panel"`) || !strings.Contains(b, `data-mark="X"`) {
 		t.Fatalf("waiting fragment lacks share panel:\n%s", b)
 	}

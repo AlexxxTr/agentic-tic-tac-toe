@@ -82,7 +82,7 @@ export async function forEachState(
     // Game 1: waiting -> your/their turn -> X wins -> rematch offered.
     await x.locator('#new-game').click();
     await expect(x).toHaveURL(/\/g\/[a-z0-9]{6}$/);
-    await expect(status(x)).toHaveText('Your turn'); // X may move before O joins
+    await expect(status(x)).toHaveText('Waiting for opponent to join'); // X cannot move before O joins
     await expect(x.locator('.share-panel')).toBeVisible();
     await visit('waiting', x);
 
@@ -91,6 +91,7 @@ export async function forEachState(
     await expect(x.locator('#opponent')).toHaveText('Opponent joined');
     await expect(x.locator('.share-panel')).toHaveCount(0);
     await expect(status(o)).toHaveText("Opponent's turn");
+    await expect(status(x)).toHaveText('Your turn');
     await visit('your-turn', x);
     await visit('their-turn', o);
 

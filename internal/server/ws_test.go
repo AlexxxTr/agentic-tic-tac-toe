@@ -120,12 +120,18 @@ func TestWSXSeesOpponentJoin(t *testing.T) {
 	if !strings.Contains(msg, "Opponent joined") {
 		t.Fatalf("X not told about join:\n%s", msg)
 	}
+	// The join unlocks X's board live.
+	wantStatus(t, msg, "Your turn")
+	if !canMove(msg) {
+		t.Error("X should be able to move once O joined")
+	}
 }
 
 func TestWSOtherGamesNotNotified(t *testing.T) {
 	e := newEnv(t)
-	x1, x2 := e.client(), e.client()
+	x1, x2, o2 := e.client(), e.client(), e.client()
 	p1, p2 := e.newGame(x1), e.newGame(x2)
+	e.wantRole(o2, p2, "O")
 	ws1 := e.openWS(x1, p1)
 	readMsg(t, ws1)
 	e.move(x2, p2, "0")
