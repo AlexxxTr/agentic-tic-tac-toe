@@ -170,7 +170,7 @@ func (s *Server) renderOOB(g store.Game, role, shareURL string) ([]byte, error) 
 func (s *Server) broadcast(ctx context.Context, gameID string) {
 	g, err := s.store.GetGame(ctx, gameID)
 	if err != nil {
-		s.logger.Error("broadcast: get game", "game", gameID, "err", err)
+		s.logger.Error("broadcast: get game", "game_id", gameID, "err", err)
 		return
 	}
 	type key struct{ role, share string }
@@ -186,7 +186,7 @@ func (s *Server) broadcast(ctx context.Context, gameID string) {
 		}
 		b, err := s.renderOOB(g, role, c.share)
 		if err != nil {
-			s.logger.Error("broadcast: render", "game", gameID, "err", err)
+			s.logger.Error("broadcast: render", "game_id", gameID, "err", err)
 			return nil, err
 		}
 		cache[k] = b

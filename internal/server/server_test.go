@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -35,12 +36,31 @@ func (c *clock) Advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
+// syncBuffer is a concurrency-safe log sink for tests.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 type env struct {
 	t     *testing.T
 	ts    *httptest.Server
 	srv   *Server
 	store *store.Store
 	clock *clock
+	logs  *syncBuffer // JSON log lines written by the server
 }
 
 func newEnv(t *testing.T) *env { return newEnvOpts(t, Options{}) }
@@ -54,11 +74,12 @@ func newEnvOpts(t *testing.T, opts Options) *env {
 	t.Cleanup(func() { _ = st.Close() })
 	clk := &clock{t: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
 	opts.Now = clk.Now
-	srv := New(slog.New(slog.NewTextHandler(io.Discard, nil)), st, opts)
+	logs := &syncBuffer{}
+	srv := New(slog.New(slog.NewJSONHandler(logs, nil)), st, opts)
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Close) // runs first: stops cleanup job, drops websockets
-	return &env{t: t, ts: ts, srv: srv, store: st, clock: clk}
+	return &env{t: t, ts: ts, srv: srv, store: st, clock: clk, logs: logs}
 }
 
 // client returns a browser-like client with its own cookie jar that does

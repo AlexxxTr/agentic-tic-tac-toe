@@ -247,6 +247,9 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err == nil {
+		if g.Status != inProgress {
+			s.logFinished(sess, g)
+		}
 		s.broadcast(r.Context(), id)
 	}
 	if !isHX(r) {
@@ -289,7 +292,7 @@ func (s *Server) handleRematch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fresh := game.New()
-	_, err := s.store.RequestRematch(r.Context(), id, sess.Role,
+	res, err := s.store.RequestRematch(r.Context(), id, sess.Role,
 		fresh.String(), fresh.Turn.String(), fresh.Status.String(), now)
 	var msg string
 	switch {
@@ -301,6 +304,7 @@ func (s *Server) handleRematch(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "rematch", err)
 		return
 	default:
+		s.logRematch(r.Context(), id, sess, res)
 		s.broadcast(r.Context(), id)
 	}
 	if !isHX(r) {

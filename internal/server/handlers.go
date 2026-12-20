@@ -68,15 +68,16 @@ func (s *Server) ongoing(ctx context.Context, gameID string) (store.Game, bool, 
 	return g, g.Status == inProgress, nil
 }
 
-// claim seats a fresh session in the game and sets the cookie.
-func (s *Server) claim(w http.ResponseWriter, r *http.Request, gameID string, now time.Time) (string, error) {
+// claim seats a fresh session in the game and sets the cookie. It returns
+// the session ID (for the cookie and logs) and the seat taken. Callers log.
+func (s *Server) claim(w http.ResponseWriter, r *http.Request, gameID string, now time.Time) (string, string, error) {
 	sid := ids.NewSessionID()
 	role, err := s.store.ClaimSeat(r.Context(), gameID, sid, now.Add(sessionTTL), now)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	s.setCookie(w, sid)
-	return role, nil
+	return sid, role, nil
 }
 
 func (s *Server) createGame(ctx context.Context, now time.Time) (string, error) {
@@ -143,10 +144,13 @@ func (s *Server) handleNew(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "create game", err)
 		return
 	}
-	if _, err := s.claim(w, r, id, now); err != nil {
+	sid, role, err := s.claim(w, r, id, now)
+	if err != nil {
 		s.internalError(w, "claim seat", err)
 		return
 	}
+	s.logger.Info("game created", "game_id", id, "session", sessionTag(sid), "role", role)
+	s.logJoined(id, sid, role)
 	redirect(w, r, "/g/"+id)
 }
 
@@ -206,7 +210,8 @@ func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		role, err = s.claim(w, r, id, now)
+		var sid string
+		sid, role, err = s.claim(w, r, id, now)
 		if errors.Is(err, store.ErrGameFull) {
 			redirect(w, r, "/error/full")
 			return
@@ -215,6 +220,7 @@ func (s *Server) handleGame(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, "claim seat", err)
 			return
 		}
+		s.logJoined(id, sid, role)
 		// Tell the opponent already on the page that someone joined.
 		s.broadcast(r.Context(), id)
 		// Reload so the page reflects our own seat claim.

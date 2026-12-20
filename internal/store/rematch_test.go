@@ -24,7 +24,8 @@ func seatedGame(t *testing.T, s *Store, id, status string) {
 }
 
 func rematch(s *Store, id, role string, now time.Time) (bool, error) {
-	return s.RequestRematch(context.Background(), id, role, ".........", "X", "in_progress", now)
+	res, err := s.RequestRematch(context.Background(), id, role, ".........", "X", "in_progress", now)
+	return res.Swapped, err
 }
 
 func TestRematchGuards(t *testing.T) {
