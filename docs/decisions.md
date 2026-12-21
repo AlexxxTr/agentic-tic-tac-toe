@@ -65,8 +65,8 @@ Format: number, title, Context / Decision / Consequences.
   publishes no ports. Split:
   - **Traefik owns**: TLS (Let's Encrypt, min TLS 1.2), `:80`→`:443`, HSTS,
     per-IP rate limits (general; stricter for `POST /new`), 4 KiB body cap on
-    POST routers (not the websocket route), per-IP in-flight cap (counts open
-    websockets), request timeouts, untrusted `X-Forwarded-*`.
+    POST routers (not the websocket route), per-IP in-flight cap on every
+    router incl. `/static/` (counts open websockets), request timeouts, untrusted `X-Forwarded-*`.
   - **App keeps**: CSP and static security headers (no HSTS), cross-origin (CSRF)
     check, 8 websockets per session per game, Go `http.Server` timeouts as
     backstop, `X-Forwarded-Proto` for the share URL.

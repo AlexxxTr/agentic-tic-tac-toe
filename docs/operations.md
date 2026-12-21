@@ -61,7 +61,7 @@ docker compose up -d      # builds the app, starts Traefik on :80/:443
 | CSRF (cross-origin unsafe requests → 403) | no | yes |
 | Rate limit per client IP | 20 req/s, burst 100, all routers except `/static/`; `POST /new` additionally 1 per 10 s after a burst of 20 (429) | no |
 | Request body cap | 4 KiB on POST routers (413); websocket route is not buffered | Go `ParseForm` default only |
-| Concurrent requests | 50 in flight per client IP (open websockets count) | 8 websockets per session per game (429) |
+| Concurrent requests | 50 in flight per client IP on every router, `/static/` included (open websockets count) | 8 websockets per session per game (429) |
 | Timeouts | read 15 s, write 30 s, idle 60 s (upgraded websockets exempt) | `http.Server`: header 5 s, read 10 s, write 15 s, idle 60 s; websockets lift deadlines |
 | `X-Forwarded-*` | not trusted from clients (Traefik overwrites) | uses `X-Forwarded-Proto` for the share URL |
 
