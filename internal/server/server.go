@@ -20,9 +20,10 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-// staticFS holds vendored assets (htmx 2.0.11 from unpkg.com/htmx.org@2.0.11/dist/htmx.min.js,
-// htmx ws extension from unpkg.com/htmx-ext-ws@2.0.4/dist/ws.min.js).
-// File names carry the version, so they can be cached forever.
+// staticFS holds our CSS/JS and the vendored htmx + ws extension (npm
+// htmx.org / htmx-ext-ws dist/*.min.js; update with `make update-htmx` /
+// `make update-htmx-ws`). Asset URLs carry a content hash, so they can be
+// cached forever.
 //
 //go:embed static
 var staticFS embed.FS

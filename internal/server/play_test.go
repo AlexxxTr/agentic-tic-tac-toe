@@ -338,12 +338,16 @@ func TestBoardFragmentAndStatic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	want, err := staticFS.ReadFile("static/htmx-2.0.11.min.js")
+	if err != nil {
+		t.Fatal(err)
+	}
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") ||
 		!strings.Contains(resp.Header.Get("Cache-Control"), "max-age=31536000") ||
-		!strings.Contains(string(body), `version:"2.0.11"`) {
+		string(body) != string(want) {
 		t.Fatalf("static htmx: %d %q %q", resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Cache-Control"))
 	}
 }
