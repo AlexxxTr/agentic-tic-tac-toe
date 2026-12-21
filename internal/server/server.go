@@ -21,8 +21,8 @@ import (
 var templateFS embed.FS
 
 // staticFS holds our CSS/JS and the vendored htmx + ws extension (npm
-// htmx.org / htmx-ext-ws dist/*.min.js; update with `make update-htmx` /
-// `make update-htmx-ws`). Asset URLs carry a content hash, so they can be
+// htmx.org / htmx-ext-ws dist/*.min.js; update with `task update-htmx` /
+// `task update-htmx-ws`). Asset URLs carry a content hash, so they can be
 // cached forever.
 //
 //go:embed static
