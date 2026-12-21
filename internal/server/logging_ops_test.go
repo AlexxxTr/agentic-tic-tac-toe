@@ -337,7 +337,7 @@ func TestWSClientDropped(t *testing.T) {
 	xRaw := e.sessionCookie(x)
 
 	// A connection nobody drains: fill its queue, the next broadcast drops it.
-	c := e.srv.hub.register(gameID, xRaw, "")
+	c, _ := e.srv.hub.register(gameID, xRaw, "")
 	defer e.srv.hub.unregister(gameID, c)
 	for range wsSendBuffer + 1 {
 		e.srv.broadcast(context.Background(), gameID)

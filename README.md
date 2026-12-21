@@ -34,6 +34,40 @@ The suite also contains visual QA specs:
   1100x900 and mobile 375x812) to `e2e/screenshots/`. Run just that with `make screenshots`.
   CI uploads the folder as the `screenshots` artifact (kept 14 days) on every run.
 
+## Deployment
+
+> **The app MUST ALWAYS run behind the Traefik setup in `compose.yaml`.** The
+> server itself does no TLS, no rate limiting and no request-body limiting, and
+> trusts the proxy for all three. Never publish the app container's port
+> (`8080`) directly; `compose.yaml` deliberately has no `ports:` for it.
+
+```sh
+cp .env.example .env     # set DOMAIN (DNS -> this host) and ACME_EMAIL
+docker compose up -d     # builds the app, starts Traefik on :80/:443
+```
+
+Traefik (pinned `v3.6.2`, config in `deploy/traefik/`, file provider only: no
+docker socket, no dashboard/API) provides:
+
+- TLS with Let's Encrypt (TLS-ALPN challenge, certs in the `acme` volume), min TLS 1.2;
+  `:80` redirects to HTTPS; `Strict-Transport-Security: max-age=31536000`.
+- Per client IP rate limit: 20 req/s average, burst 100 (all routes except
+  `/static/`), and `POST /new` additionally 1 per 10 s after a burst of 20 (429).
+- Request bodies on `POST` routes capped at 4 KiB (413). Websocket routes are
+  not buffered.
+- At most 50 concurrent requests per client IP (open websockets count).
+- Read timeout 15 s, write timeout 30 s, idle 60 s (not applied to upgraded websockets).
+- `X-Forwarded-*` from clients is not trusted (Traefik overwrites it), so
+  the limits key on the real peer address. If you put another proxy/CDN in
+  front, add its addresses as `trustedIPs` in `deploy/traefik/traefik.yml`.
+- `DOMAIN` is templated into the router rules of `deploy/traefik/dynamic.yml`
+  with Traefik's Go templating (`{{ env "DOMAIN" }}`); other `Host`s get 404.
+
+Local trial: `DOMAIN=localhost ACME_EMAIL=you@example.com docker compose up -d`,
+then `curl -k https://localhost/` (or accept the warning in a browser). Let's
+Encrypt cannot issue for `localhost`, so Traefik logs an ACME error and serves
+its self-signed default certificate. Needs free ports 80 and 443.
+
 ## Storage
 
 Games and sessions are stored in SQLite (`modernc.org/sqlite`, pure Go, no cgo)
@@ -64,12 +98,28 @@ Every line is a slog record. Keys are snake_case. Event lines:
 - `join rejected` (WARN, reason `full` | `other_game`), `game not found` (INFO), `move rejected` (WARN, reason `not_your_turn` | `cell_occupied` | `cell_out_of_range` | `invalid_cell` | `game_over` | `opponent_absent` | `version_conflict`), `rematch rejected` (WARN, reason `unavailable` | `version_conflict`), `access denied` (WARN, reason `not_in_game`, path).
 - `stale session` (INFO): a request carried a `ttt_session` cookie that is unknown or expired.
 - `ws connected` / `ws disconnected` (duration_ms, reason: `client closed` | `server shutdown` | `game deleted` | `client dropped` | `error: ...`) / `ws client dropped` (WARN, a slow client was cut off).
+- `cross-origin request rejected` (WARN), `ws rejected` (WARN, reason `too_many_connections`).
 - `move` (DEBUG only; `LOG_LEVEL=debug`): game_id, session, role, cell, board, status.
 - `cleanup`: games, sessions, game_ids.
 
 Session rule: the session cookie is a bearer credential and is never logged.
 Every session-valued key holds `sha256(session)[:12 hex]` (a tag). Cookies,
 query strings and form bodies are never logged (except the move cell).
+
+## Security
+
+- Every response carries a strict `Content-Security-Policy` (scripts only from
+  `'self'` plus the SHA-256 of the one inline theme script in `base.html`,
+  computed from the template at startup), `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and a
+  minimal `Permissions-Policy`. (`Strict-Transport-Security` is set by Traefik.)
+- CSRF: cross-origin unsafe requests (by `Origin` / `Sec-Fetch-Site`, Go's
+  `http.CrossOriginProtection`) get 403, on top of the `SameSite=Lax` cookie.
+- At most 8 websocket connections per session per game (429 beyond that).
+  TLS, HSTS, rate limits and request body limits are the proxy's job (see
+  Deployment); the app does none of them.
+- `http.Server` timeouts: read 10 s, write 15 s, idle 60 s, header read 5 s,
+  16 KiB headers. Websockets clear the read/write deadlines.
 
 ## Routes
 

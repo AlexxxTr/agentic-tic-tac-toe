@@ -14,10 +14,11 @@ import (
 	"time"
 )
 
-// middleware wraps the whole mux: the access log is outermost, so a panic
-// answer (500) is access-logged too.
+// middleware wraps the whole mux, outermost first: access log (so 403/429/500
+// answers are logged too), security headers, panic recovery, cross-origin
+// check. TLS, HSTS, rate and body limits belong to the Traefik proxy.
 func (s *Server) middleware(next http.Handler) http.Handler {
-	return s.accessLog(s.recoverPanic(next))
+	return s.accessLog(s.securityHeaders(s.recoverPanic(s.crossOrigin(next))))
 }
 
 // accessLog gives every request an ID (X-Request-ID header and the
