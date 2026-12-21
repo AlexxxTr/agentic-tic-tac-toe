@@ -3,13 +3,14 @@
 {{ $host := env "DOMAIN" }}
 http:
   routers:
-    # Static assets: no rate limit (a page load fetches several files).
+    # Static assets: no rate limit (a page load fetches several files), but
+    # still a per-IP concurrency cap.
     static:
       rule: 'Host(`{{ $host }}`) && PathPrefix(`/static/`)'
       priority: 40
       entryPoints: [websecure]
       service: app
-      middlewares: [hsts]
+      middlewares: [hsts, inflight]
       tls: {certResolver: le}
 
     # Stricter limit for creating games.
