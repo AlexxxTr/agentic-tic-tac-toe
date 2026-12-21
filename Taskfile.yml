@@ -1,0 +1,70 @@
+# Task runner (https://taskfile.dev). `task` lists the tasks; CI runs the same ones.
+version: '3'
+
+tasks:
+  default:
+    cmds: [task --list]
+    silent: true
+
+  run:
+    desc: Start the server on :8080 (override with ADDR)
+    cmds: [go run ./cmd/server]
+
+  test:
+    desc: go test -race ./...
+    cmds: [go test -race ./...]
+
+  lint:
+    desc: go vet + gofmt check
+    cmds:
+      - go vet ./...
+      - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+  fmt:
+    desc: gofmt -w .
+    cmds: [gofmt -w .]
+
+  docker:
+    desc: Build the container image (optional VERSION=<build version>)
+    cmds:
+      - docker build {{if .VERSION}}--build-arg VERSION={{.VERSION}} {{end}}-t tic-tac-toe .
+
+  # Skipped while e2e/package-lock.json is unchanged (fingerprint in .task/).
+  # On CI also installs the browser's system dependencies.
+  e2e:setup:
+    internal: true
+    dir: e2e
+    sources: [package-lock.json]
+    generates: [node_modules/.package-lock.json]
+    cmds:
+      - npm ci
+      - npx playwright install {{if .CI}}--with-deps {{end}}chromium
+
+  e2e:
+    desc: Playwright browser tests (Node 22); extra args after --, e.g. `task e2e -- a11y`
+    deps: [e2e:setup]
+    dir: e2e
+    cmds:
+      - npx playwright test {{.CLI_ARGS}}
+
+  screenshots:
+    desc: Only the screenshots spec (PNGs in e2e/screenshots/)
+    cmds:
+      - task: e2e
+        vars: {CLI_ARGS: screenshots}
+
+  # Vendored browser libraries (committed in internal/server/static). Checksums
+  # are verified against the npm registry; commit the result.
+  update-htmx:
+    desc: Vendor htmx.org (VERSION=latest by default)
+    vars:
+      VERSION: '{{.VERSION | default "latest"}}'
+    cmds:
+      - scripts/vendor-js.sh htmx.org {{.VERSION}} dist/htmx.min.js htmx
+
+  update-htmx-ws:
+    desc: Vendor htmx-ext-ws (VERSION=latest by default)
+    vars:
+      VERSION: '{{.VERSION | default "latest"}}'
+    cmds:
+      - scripts/vendor-js.sh htmx-ext-ws {{.VERSION}} dist/ws.min.js ws
