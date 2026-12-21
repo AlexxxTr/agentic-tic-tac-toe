@@ -5,14 +5,18 @@ game link is X, the second is O, and a session cookie remembers your seat.
 
 ## Development
 
-Requires Go (see `go.mod`).
+Requires Go (see `go.mod`) and [Task](https://taskfile.dev) v3
+(`go install github.com/go-task/task/v3/cmd/task@latest`, or see its install
+docs). CI runs the same tasks.
 
 ```sh
-make run     # start on :8080 (override with ADDR)
-make test    # go test -race ./...
-make lint    # go vet + gofmt check
-make docker  # build container image
-make e2e     # Playwright browser tests (needs Node 22; see below)
+task         # list all tasks
+task run     # start on :8080 (override with ADDR)
+task test    # go test -race ./...
+task lint    # go vet + gofmt check
+task fmt     # gofmt -w .
+task docker  # build container image
+task e2e     # Playwright browser tests (needs Node 22; see below)
 ```
 
 Health check: `GET /health` returns `{"status":"ok"}`.
@@ -25,15 +29,15 @@ binary, so builds need no network and the CSP stays `script-src 'self'`.
 To update them (needs Node/npm and openssl):
 
 ```sh
-make update-htmx                    # latest htmx.org release
-make update-htmx-ws                 # latest htmx-ext-ws release
-make update-htmx VERSION=2.0.12     # or a specific version
+task update-htmx                    # latest htmx.org release
+task update-htmx-ws                 # latest htmx-ext-ws release
+task update-htmx VERSION=2.0.12     # or a specific version
 ```
 
 The script (`scripts/vendor-js.sh`) downloads the npm tarball, checks its
 sha512 against the integrity value in the npm registry, installs the minified
 file, deletes the old version and updates references to the old file name.
-Run the tests (`make test e2e`) and commit the result.
+Run the tests (`task test e2e`) and commit the result.
 
 ## End-to-end tests
 
@@ -41,15 +45,19 @@ Playwright tests live in `e2e/` and start the server themselves
 (`go run ./cmd/server` on port 18080 with a temporary database):
 
 ```sh
-make e2e   # or: cd e2e && npm ci && npx playwright install chromium && npx playwright test
+task e2e            # all specs
+task e2e -- a11y    # extra arguments go to `playwright test`
 ```
+
+`task e2e` runs `npm ci` and `npx playwright install chromium` first, and skips
+that step while `e2e/package-lock.json` is unchanged.
 
 The suite also contains visual QA specs:
 
 - `a11y.spec.ts` runs axe-core (`@axe-core/playwright`) on the landing page, every
   game state and the error page, in light and dark; it fails on serious/critical violations.
 - `screenshots.spec.ts` writes full-page PNGs (`<state>-<theme>-<viewport>.png`, desktop
-  1100x900 and mobile 375x812) to `e2e/screenshots/`. Run just that with `make screenshots`.
+  1100x900 and mobile 375x812) to `e2e/screenshots/`. Run just that with `task screenshots`.
   CI uploads the folder as the `screenshots` artifact (kept 14 days) on every run.
 
 ## Deployment
