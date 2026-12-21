@@ -1,0 +1,46 @@
+# Traefik static configuration. Routers/middlewares: dynamic.yml. No docker socket, no dashboard/API.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+log:
+  level: INFO
+
+accessLog: {}
+
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    address: ":443"
+    http:
+      tls:
+        certResolver: le
+    # X-Forwarded-* sent by clients are not trusted (no trustedIPs): Traefik
+    # overwrites them, so the app's X-Forwarded-Proto and the per-IP limits
+    # cannot be spoofed. Only add trustedIPs when another proxy/CDN is in front.
+    forwardedHeaders:
+      insecure: false
+      trustedIPs: []
+    transport:
+      respondingTimeouts:
+        readTimeout: 15s   # whole request incl. body (slowloris); upgraded websockets are exempt
+        writeTimeout: 30s  # ditto: not applied to hijacked websocket connections
+        idleTimeout: 60s   # idle keep-alive
+
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+
+certificatesResolvers:
+  le:
+    acme:
+      # email: set via TRAEFIK_CERTIFICATESRESOLVERS_LE_ACME_EMAIL (compose.yaml)
+      storage: /acme/acme.json
+      tlsChallenge: {}

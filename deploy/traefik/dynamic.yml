@@ -1,0 +1,76 @@
+# Traefik dynamic configuration (file provider). {{ env "DOMAIN" }} is filled in
+# by Traefik's Go templating from the DOMAIN env var (see compose.yaml).
+{{ $host := env "DOMAIN" }}
+http:
+  routers:
+    # Static assets: no rate limit (a page load fetches several files).
+    static:
+      rule: 'Host(`{{ $host }}`) && PathPrefix(`/static/`)'
+      priority: 40
+      entryPoints: [websecure]
+      service: app
+      middlewares: [hsts]
+      tls: {certResolver: le}
+
+    # Stricter limit for creating games.
+    new-game:
+      rule: 'Host(`{{ $host }}`) && Method(`POST`) && Path(`/new`)'
+      priority: 30
+      entryPoints: [websecure]
+      service: app
+      middlewares: [hsts, inflight, rate-general, rate-new-game, body-limit]
+      tls: {certResolver: le}
+
+    # Other POSTs (moves, rematch): body size cap.
+    post:
+      rule: 'Host(`{{ $host }}`) && Method(`POST`)'
+      priority: 20
+      entryPoints: [websecure]
+      service: app
+      middlewares: [hsts, inflight, rate-general, body-limit]
+      tls: {certResolver: le}
+
+    # Everything else, incl. websockets (GET + Upgrade). NO buffering here.
+    app:
+      rule: 'Host(`{{ $host }}`)'
+      priority: 10
+      entryPoints: [websecure]
+      service: app
+      middlewares: [hsts, inflight, rate-general]
+      tls: {certResolver: le}
+
+  middlewares:
+    hsts:
+      headers:
+        stsSeconds: 31536000
+    # Per client IP (remote address; X-Forwarded-For is not trusted).
+    rate-general:
+      rateLimit:
+        average: 20
+        period: 1s
+        burst: 100
+    rate-new-game:
+      rateLimit:
+        average: 1
+        period: 10s
+        burst: 20
+    # Declared and chunked bodies are both capped; 413 beyond 4 KiB.
+    body-limit:
+      buffering:
+        maxRequestBodyBytes: 4096
+        memRequestBodyBytes: 4096
+    # Concurrent requests per client IP; open websockets count (bounds them per client).
+    inflight:
+      inFlightReq:
+        amount: 50
+
+  services:
+    app:
+      loadBalancer:
+        servers:
+          - url: http://app:8080
+
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12

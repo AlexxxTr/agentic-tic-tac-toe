@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -17,6 +18,9 @@ const (
 	wsSendBuffer   = 8 // queued messages per connection before it is dropped as too slow
 	wsWriteTimeout = 5 * time.Second
 	wsPingEvery    = 25 * time.Second
+	// maxWSPerSession caps concurrent connections of one session per game
+	// (a few tabs and reconnects are normal, thousands are not).
+	maxWSPerSession = 8
 )
 
 // client is one live websocket connection of a player.
@@ -58,12 +62,27 @@ type hub struct {
 
 func newHub() *hub { return &hub{games: make(map[string]map[*client]struct{})} }
 
-// register adds a connection for gameID; it returns nil once the hub is closed.
-func (h *hub) register(gameID, session, share string) *client {
+var (
+	errHubClosed    = errors.New("hub closed")
+	errTooManyConns = errors.New("too many connections for this session")
+)
+
+// register adds a connection for gameID. It fails once the hub is closed or
+// when the session already holds maxWSPerSession connections to the game.
+func (h *hub) register(gameID, session, share string) (*client, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
-		return nil
+		return nil, errHubClosed
+	}
+	n := 0
+	for c := range h.games[gameID] {
+		if c.session == session {
+			n++
+		}
+	}
+	if n >= maxWSPerSession {
+		return nil, errTooManyConns
 	}
 	c := &client{session: session, share: share, send: make(chan []byte, wsSendBuffer), done: make(chan struct{})}
 	if h.games[gameID] == nil {
@@ -71,7 +90,7 @@ func (h *hub) register(gameID, session, share string) *client {
 	}
 	h.games[gameID][c] = struct{}{}
 	h.handler.Add(1)
-	return c
+	return c, nil
 }
 
 func (h *hub) unregister(gameID string, c *client) {
@@ -225,12 +244,25 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	c := s.hub.register(id, sess.ID, shareURL(r, id))
-	if c == nil {
+	c, err := s.hub.register(id, sess.ID, shareURL(r, id))
+	if errors.Is(err, errTooManyConns) {
+		s.log(r.Context()).Warn("ws rejected", "game_id", id, "session", sessionTag(sess.ID),
+			"reason", "too_many_connections", "limit", maxWSPerSession)
+		http.Error(w, "too many connections", http.StatusTooManyRequests)
+		return
+	}
+	if err != nil {
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 		return
 	}
 	defer s.hub.unregister(id, c)
+
+	// The connection is long-lived: lift the server's read/write deadlines
+	// explicitly (net/http also clears them on Hijack; this keeps it true
+	// even if Accept ever stops hijacking).
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
 
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {

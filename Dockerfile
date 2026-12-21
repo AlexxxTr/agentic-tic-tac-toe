@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+# The app does no TLS/rate limiting itself: ALWAYS run it behind Traefik via compose.yaml (README "Deployment").
 FROM golang:1.27-alpine AS build
 ARG VERSION=dev
 WORKDIR /src

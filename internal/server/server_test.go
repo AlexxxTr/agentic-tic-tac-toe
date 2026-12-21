@@ -65,7 +65,13 @@ type env struct {
 
 func newEnv(t *testing.T) *env { return newEnvOpts(t, Options{}) }
 
+// newEnvOpts starts a server with the given options.
 func newEnvOpts(t *testing.T, opts Options) *env {
+	return newEnvCfg(t, opts, nil)
+}
+
+// newEnvCfg is newEnvOpts with a hook to adjust the unstarted test server.
+func newEnvCfg(t *testing.T, opts Options, cfg func(*httptest.Server)) *env {
 	t.Helper()
 	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "ttt.db"))
 	if err != nil {
@@ -77,7 +83,11 @@ func newEnvOpts(t *testing.T, opts Options) *env {
 	logs := &syncBuffer{}
 	// Debug level: the "move" event is Debug and must be captured too.
 	srv := New(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})), st, opts)
-	ts := httptest.NewServer(srv)
+	ts := httptest.NewUnstartedServer(srv)
+	if cfg != nil {
+		cfg(ts)
+	}
+	ts.Start()
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Close) // runs first: stops cleanup job, drops websockets
 	return &env{t: t, ts: ts, srv: srv, store: st, clock: clk, logs: logs}

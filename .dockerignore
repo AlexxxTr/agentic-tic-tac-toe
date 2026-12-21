@@ -2,3 +2,8 @@
 branches
 e2e/node_modules
 *.db
+data/
+e2e/screenshots
+e2e/test-results
+e2e/playwright-report
+.env

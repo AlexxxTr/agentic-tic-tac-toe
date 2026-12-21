@@ -76,6 +76,10 @@ func run(logger *slog.Logger) error {
 		Addr:              addr,
 		Handler:           app,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second, // websockets lift these per connection
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
 
 	errCh := make(chan error, 1)
