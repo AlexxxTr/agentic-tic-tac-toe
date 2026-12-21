@@ -17,6 +17,24 @@ make e2e     # Playwright browser tests (needs Node 22; see below)
 
 Health check: `GET /health` returns `{"status":"ok"}`.
 
+### Updating htmx
+
+htmx and its websocket extension are committed in `internal/server/static/`
+(as `htmx-<version>.min.js` and `ws-<version>.min.js`) and embedded in the
+binary, so builds need no network and the CSP stays `script-src 'self'`.
+To update them (needs Node/npm and openssl):
+
+```sh
+make update-htmx                    # latest htmx.org release
+make update-htmx-ws                 # latest htmx-ext-ws release
+make update-htmx VERSION=2.0.12     # or a specific version
+```
+
+The script (`scripts/vendor-js.sh`) downloads the npm tarball, checks its
+sha512 against the integrity value in the npm registry, installs the minified
+file, deletes the old version and updates references to the old file name.
+Run the tests (`make test e2e`) and commit the result.
+
 ## End-to-end tests
 
 Playwright tests live in `e2e/` and start the server themselves
@@ -145,7 +163,7 @@ query strings and form bodies are never logged (except the move cell).
   finished and both seats are taken). When both players have asked, the same
   game ID restarts with the seats swapped (the previous O becomes X and moves
   first); both pages update live over the WebSocket.
-- `GET /static/…` — vendored htmx 2.0.11 + ws extension 2.0.4, `app.css`, `app.js`;
+- `GET /static/…` — vendored htmx + ws extension, `app.css`, `app.js`;
   cached for a year. Templates reference them via `{{asset}}`, which adds a
   content hash (`?v=…`) so updates are picked up immediately.
 - `GET /error/{full|not-found|other-game}` — friendly error pages.
